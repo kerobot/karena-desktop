@@ -15,8 +15,8 @@
 以下は **cmd.exe** での例です（パスは環境に合わせて変更）。`--log` はアプリがBOMなしUTF-8で直接書き込み、アプリ出力と Whisper のネイティブログの両方を保存します。ログには認識テキストと入力パスが含まれるため、公開前に内容を確認してください。
 
 ```cmd
-dotnet EarSpike\bin\Release\net10.0\EarSpike.dll C:\ear\test.wav C:\ear\silero_vad.onnx C:\ear\ggml-small.bin --log C:\ear\small.log
-dotnet EarSpike\bin\Release\net10.0\EarSpike.dll C:\ear\test.wav C:\ear\silero_vad.onnx C:\ear\ggml-large-v3-turbo-q5_0.bin --log C:\ear\turbo.log
+dotnet run --project EarSpike C:\temp\test1.wav C:\temp\silero_vad.onnx C:\temp\ggml-small.bin --log C:\temp\small1.log
+dotnet run --project EarSpike C:\temp\test1.wav C:\temp\silero_vad.onnx C:\temp\ggml-large-v3-turbo-q5_0.bin --log C:\temp\turbo1.log
 ```
 
 同じ WAV と環境で両ログの認識テキスト（特に「カレナ」）、`Recognition`（VAD 後の全発話の推論時間）、`total`（モデル読み込みを含む経過時間）、`VRAM` を比較します。VAD 時間と発話範囲も記録されます。VAD は 512 サンプル単位で処理し、前64サンプルと LSTM state を引き継ぎます。既定では無音約512 ms で区切り、前後100 ms を付けます。会話に合わせて `--silence-ms 700 --padding-ms 150` のようにミリ秒で変更できます（各1～60000、無音時間は32 ms単位に切り上げ）。無音のみなら Whisper は起動しません。
