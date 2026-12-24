@@ -1,0 +1,26 @@
+# Phase 0: 耳スパイク
+
+16 kHz WAV を Silero VAD v5 で発話に分け、Whisper.net の Vulkan ランタイムで日本語認識するオフラインの検証用 CLI です。マイクやサービスは起動せず、音声を保存・送信しません。モデルと入力音声は各自で用意してください。
+
+## 準備（Windows 11 x64）
+
+1. .NET 10 SDK と、RX 9070 XT に対応する Vulkan ドライバーを用意します。
+2. [Silero VAD 公式の v5 ONNX モデル](https://github.com/snakers4/silero-vad/blob/master/src/silero_vad/data/silero_vad.onnx) をダウンロードします。旧モデルや `silero_vad_16k_op15.onnx` ではなく `silero_vad.onnx` を使います。
+3. [whisper.cpp の GGML モデル配布先](https://huggingface.co/ggerganov/whisper.cpp/tree/main)から `ggml-small.bin` と `ggml-large-v3-turbo-q5_0.bin` をダウンロードします。モデルのライセンスと配布元を確認してください。モデルは自動ダウンロードされません。
+4. 「カレナ」を含む約10秒の音声を用意し、16 kHz、モノラル、16-bit PCM WAV に変換します。例えば FFmpeg がインストール済みなら `ffmpeg -i input.wav -ar 16000 -ac 1 -c:a pcm_s16le test.wav` です。音声とモデルはリポジトリ外に置いてください。
+5. リポジトリのルートで `dotnet build EarSpike -c Release` を実行します。
+
+## 実機検証
+
+以下は **cmd.exe** での例です（パスは環境に合わせて変更）。標準出力と標準エラーを同じ UTF-8 ログに保存します。ログには認識テキストと入力パスが含まれるため、公開前に内容を確認してください。
+
+```cmd
+dotnet EarSpike\bin\Release\net10.0\EarSpike.dll C:\ear\test.wav C:\ear\silero_vad.onnx C:\ear\ggml-small.bin > C:\ear\small.log 2>&1
+dotnet EarSpike\bin\Release\net10.0\EarSpike.dll C:\ear\test.wav C:\ear\silero_vad.onnx C:\ear\ggml-large-v3-turbo-q5_0.bin > C:\ear\turbo.log 2>&1
+```
+
+同じ WAV と環境で両ログの認識テキスト（特に「カレナ」）、`Recognition`（VAD 後の全発話の推論時間）、`total`（モデル読み込みを含む経過時間）、`VRAM` を比較します。VAD 時間と発話範囲も記録されます。VAD は 512 サンプル単位で処理し、前64サンプルと LSTM state を引き継ぎ、無音約512 ms で区切り、前後100 ms を付けます。無音のみなら Whisper は起動しません。
+
+`Loaded native runtime: Vulkan` は Vulkan **ライブラリのロード**を示すだけで、GPU 実行の証明ではありません。ログの `ggml_vulkan` のデバイス名が RX 9070 XT であることと、GPU backend の初期化エラーや `no GPU found`、ソフトウェア Vulkan/CPU デバイスの警告がないことを確認してください。CPU backend の初期化ログ自体は GPU 利用時にも現れます。Vulkan がロードできない場合はエラー終了しますが、ロード後に whisper.cpp が内部的に CPU にフォールバックする場合はログの確認が必要です。判定できない場合は GPU 実行とみなさないでください。
+
+`VRAM` は Windows の GPU Process Memory パフォーマンスカウンターから、このプロセスの全 GPU の dedicated usage を 250 ms 間隔でサンプリングした最大値です。瞬間的なピークを見逃す可能性があり、GPU 全体の使用量や共有メモリではありません。カウンターが利用できない場合は `unavailable` と出力します。その場合はタスクマネージャー等で別途確認し、条件と値を記録してください。RX 9070 XT での性能・認識精度・VRAM は実機で確認してください。
