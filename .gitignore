@@ -1,0 +1,7 @@
+**/bin/
+**/obj/
+*.onnx
+*.bin
+*.gguf
+*.wav
+*.log
