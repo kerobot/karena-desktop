@@ -5,11 +5,18 @@ internal sealed class SileroVad : IDisposable
 {
     private const int FrameSize = 512;
     private const int ContextSize = 64;
-    private const int Padding = 1600;
-    private const int SilenceFrames = 16;
+    private readonly int paddingSamples;
+    private readonly int silenceFrames;
     private readonly InferenceSession session;
 
-    public SileroVad(string modelPath) => session = new InferenceSession(modelPath);
+    public SileroVad(string modelPath, int silenceMs = 512, int paddingMs = 100)
+    {
+        if (silenceMs is < 1 or > 60000) throw new ArgumentOutOfRangeException(nameof(silenceMs));
+        if (paddingMs is < 1 or > 60000) throw new ArgumentOutOfRangeException(nameof(paddingMs));
+        paddingSamples = paddingMs * 16;
+        silenceFrames = Math.Max(1, (silenceMs + 31) / 32);
+        session = new InferenceSession(modelPath);
+    }
 
     public List<(int Start, int End)> FindSegments(float[] samples)
     {
@@ -35,12 +42,12 @@ internal sealed class SileroVad : IDisposable
             state = output.First(x => x.Name == "stateN").AsTensor<float>().ToArray();
             if (probability >= 0.5f)
             {
-                start ??= Math.Max(0, offset - Padding);
+                start ??= Math.Max(0, offset - paddingSamples);
                 silence = 0;
             }
-            else if (start.HasValue && ++silence >= SilenceFrames)
+            else if (start.HasValue && ++silence >= silenceFrames)
             {
-                var end = Math.Min(samples.Length, offset - (SilenceFrames - 1) * FrameSize + Padding);
+                var end = Math.Min(samples.Length, offset - (silenceFrames - 1) * FrameSize + paddingSamples);
                 segments.Add((start.Value, end));
                 start = null;
                 silence = 0;

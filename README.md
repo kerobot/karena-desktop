@@ -12,14 +12,16 @@
 
 ## 実機検証
 
-以下は **cmd.exe** での例です（パスは環境に合わせて変更）。標準出力と標準エラーを同じ UTF-8 ログに保存します。ログには認識テキストと入力パスが含まれるため、公開前に内容を確認してください。
+以下は **cmd.exe** での例です（パスは環境に合わせて変更）。`--log` はアプリがBOMなしUTF-8で直接書き込み、アプリ出力と Whisper のネイティブログの両方を保存します。ログには認識テキストと入力パスが含まれるため、公開前に内容を確認してください。
 
 ```cmd
-dotnet EarSpike\bin\Release\net10.0\EarSpike.dll C:\ear\test.wav C:\ear\silero_vad.onnx C:\ear\ggml-small.bin > C:\ear\small.log 2>&1
-dotnet EarSpike\bin\Release\net10.0\EarSpike.dll C:\ear\test.wav C:\ear\silero_vad.onnx C:\ear\ggml-large-v3-turbo-q5_0.bin > C:\ear\turbo.log 2>&1
+dotnet EarSpike\bin\Release\net10.0\EarSpike.dll C:\ear\test.wav C:\ear\silero_vad.onnx C:\ear\ggml-small.bin --log C:\ear\small.log
+dotnet EarSpike\bin\Release\net10.0\EarSpike.dll C:\ear\test.wav C:\ear\silero_vad.onnx C:\ear\ggml-large-v3-turbo-q5_0.bin --log C:\ear\turbo.log
 ```
 
-同じ WAV と環境で両ログの認識テキスト（特に「カレナ」）、`Recognition`（VAD 後の全発話の推論時間）、`total`（モデル読み込みを含む経過時間）、`VRAM` を比較します。VAD 時間と発話範囲も記録されます。VAD は 512 サンプル単位で処理し、前64サンプルと LSTM state を引き継ぎ、無音約512 ms で区切り、前後100 ms を付けます。無音のみなら Whisper は起動しません。
+同じ WAV と環境で両ログの認識テキスト（特に「カレナ」）、`Recognition`（VAD 後の全発話の推論時間）、`total`（モデル読み込みを含む経過時間）、`VRAM` を比較します。VAD 時間と発話範囲も記録されます。VAD は 512 サンプル単位で処理し、前64サンプルと LSTM state を引き継ぎます。既定では無音約512 ms で区切り、前後100 ms を付けます。会話に合わせて `--silence-ms 700 --padding-ms 150` のようにミリ秒で変更できます（各1～60000、無音時間は32 ms単位に切り上げ）。無音のみなら Whisper は起動しません。
+
+標準出力を `>` でリダイレクトする方法は、シェルや後からログを開くエディタが文字コードを変換・誤判定する可能性があります。文字コードを固定したログが必要な場合は必ず `--log` を使ってください。コンソールにも同じ内容を表示します。
 
 `Loaded native runtime: Vulkan` は Vulkan **ライブラリのロード**を示すだけで、GPU 実行の証明ではありません。ログの `ggml_vulkan` のデバイス名が RX 9070 XT であることと、GPU backend の初期化エラーや `no GPU found`、ソフトウェア Vulkan/CPU デバイスの警告がないことを確認してください。CPU backend の初期化ログ自体は GPU 利用時にも現れます。Vulkan がロードできない場合はエラー終了しますが、ロード後に whisper.cpp が内部的に CPU にフォールバックする場合はログの確認が必要です。判定できない場合は GPU 実行とみなさないでください。
 
