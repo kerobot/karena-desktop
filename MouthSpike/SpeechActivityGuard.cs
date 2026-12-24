@@ -79,6 +79,11 @@ public sealed class SpeechActivityGuard : IDisposable
 
             _disposed = true;
             _timer.Dispose();
+            if (_active)
+            {
+                _active = false;
+                _log("speech guard exited");
+            }
         }
     }
 

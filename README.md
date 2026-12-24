@@ -26,3 +26,31 @@ dotnet run --project EarSpike C:\temp\test1.wav C:\temp\silero_vad.onnx C:\temp\
 `Loaded native runtime: Vulkan` は Vulkan **ライブラリのロード**を示すだけで、GPU 実行の証明ではありません。ログの `ggml_vulkan` のデバイス名が RX 9070 XT であることと、GPU backend の初期化エラーや `no GPU found`、ソフトウェア Vulkan/CPU デバイスの警告がないことを確認してください。CPU backend の初期化ログ自体は GPU 利用時にも現れます。Vulkan がロードできない場合はエラー終了しますが、ロード後に whisper.cpp が内部的に CPU にフォールバックする場合はログの確認が必要です。判定できない場合は GPU 実行とみなさないでください。
 
 `VRAM` は Windows の GPU Process Memory パフォーマンスカウンターから、このプロセスの全 GPU の dedicated usage を 250 ms 間隔でサンプリングした最大値です。瞬間的なピークを見逃す可能性があり、GPU 全体の使用量や共有メモリではありません。カウンターが利用できない場合は `unavailable` と出力します。その場合はタスクマネージャー等で別途確認し、条件と値を記録してください。RX 9070 XT での性能・認識精度・VRAM は実機で確認してください。
+
+## Phase 0: 口スパイク
+
+`MouthSpike` は外部の Irodori-TTS サーバーに OpenAI 互換の `/v1/audio/speech` リクエストを送り、WAV 応答を NAudio で再生する CLI です。テキストは FIFO キューで処理され、1つの発話が再生されるまで次の合成・再生を開始しません。発話中ガードの期限は音声の長さと猶予時間を加算し、開始・延長・終了をログに出します。合成クライアントと再生器はインターフェースで差し替えられるため、テストはサーバーや音声デバイスなしで実行できます。
+
+### テスト
+
+リポジトリのルートで実行します。
+
+```powershell
+dotnet test MouthSpike.Tests -c Release
+```
+
+### Windows 11 実機検証
+
+1. Irodori-TTS サーバーを信頼できる配布元から用意し、HTTP API を `127.0.0.1:9880` のみに公開してトークン認証を設定します。サーバーのモデル名とボイス名、対応する OpenAI 互換 API 仕様を確認してください。モデルファイルはリポジトリ外に置きます。
+2. .NET 10 SDK と、Windows の再生デバイスを利用できる状態にします。リポジトリのルートから `dotnet build MouthSpike -c Release` を実行します。
+3. PowerShell でトークンとサーバー設定を環境変数に渡し、異なる短文を連続して再生します。トークンをソースやコマンド履歴に残さないよう、必要なら安全なシークレット管理から環境変数へ設定してください。
+
+```powershell
+$env:IRODORI_TTS_TOKEN = "<locally configured token>"
+$env:IRODORI_TTS_MODEL = "<model name accepted by the server>"
+$env:IRODORI_TTS_URL = "http://127.0.0.1:9880/"
+$env:IRODORI_TTS_VOICE = "default"
+dotnet run --project MouthSpike -c Release -- "こんにちは、カレナ。" "続けてもう一度話します。"
+```
+
+4. 2文とも順番どおり再生されること、ログに `speech guard entered`、`speech guard extended`、`speech guard exited` が出ることを確認します。音声終了後の猶予中は `IsSpeaking` が true となり、期限後は false になります。サーバー接続失敗時はアドレス、API パス、トークン、モデル名を確認してください。

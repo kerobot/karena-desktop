@@ -11,6 +11,7 @@ public interface ITextToSpeechClient
 public sealed class IrodoriTtsClient : ITextToSpeechClient
 {
     private readonly HttpClient _httpClient;
+    private readonly Uri _speechEndpoint;
     private readonly string _model;
     private readonly string _voice;
 
@@ -28,7 +29,7 @@ public sealed class IrodoriTtsClient : ITextToSpeechClient
         }
 
         _httpClient = httpClient;
-        _httpClient.BaseAddress = EnsureTrailingSlash(baseAddress);
+        _speechEndpoint = new Uri(EnsureTrailingSlash(baseAddress), "v1/audio/speech");
         _model = model;
         _voice = voice;
         Token = token;
@@ -40,7 +41,7 @@ public sealed class IrodoriTtsClient : ITextToSpeechClient
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(text);
 
-        using var request = new HttpRequestMessage(HttpMethod.Post, "v1/audio/speech")
+        using var request = new HttpRequestMessage(HttpMethod.Post, _speechEndpoint)
         {
             Content = JsonContent.Create(new
             {

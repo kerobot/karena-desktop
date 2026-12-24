@@ -1,8 +1,8 @@
 using MouthSpike;
 
-if (args.Length == 0 || string.IsNullOrWhiteSpace(string.Join(' ', args)))
+if (args.Length == 0 || args.Any(string.IsNullOrWhiteSpace))
 {
-    Console.Error.WriteLine("Usage: MouthSpike <text to speak>");
+    Console.Error.WriteLine("Usage: MouthSpike <text to speak> [<next text to speak> ...]");
     return 2;
 }
 
@@ -20,5 +20,9 @@ using var httpClient = new HttpClient();
 using var guard = new SpeechActivityGuard();
 var ttsClient = new IrodoriTtsClient(httpClient, new Uri(endpoint), token, model, voice);
 await using var queue = new SpeechPlaybackQueue(ttsClient, new NAudioWavePlayer(), guard);
-await queue.EnqueueAsync(string.Join(' ', args));
+foreach (var text in args)
+{
+    await queue.EnqueueAsync(text);
+}
+
 return 0;
