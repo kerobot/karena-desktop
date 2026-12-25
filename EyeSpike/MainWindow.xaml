@@ -1,0 +1,17 @@
+﻿<Window x:Class="EyeSpike.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:local="clr-namespace:EyeSpike"
+        mc:Ignorable="d"
+        Title="カレナの目 — EyeSpike" Height="220" Width="440"
+        ResizeMode="NoResize" Topmost="True">
+    <StackPanel Margin="20">
+        <TextBlock x:Name="Status" FontSize="22" FontWeight="Bold" Text="カメラ OFF" />
+        <Button x:Name="Toggle" Margin="0,15,0,10" Padding="8" Click="Toggle_Click"
+                Content="カメラを ON にする" />
+        <TextBlock x:Name="HotkeyStatus" Margin="0,0,0,8" />
+        <TextBlock Text="ON は許可のみ。POST /capture の時だけ取得。" />
+    </StackPanel>
+</Window>

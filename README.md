@@ -64,3 +64,58 @@ dotnet run --project MouthSpike -c Release -- --voice-caption "元気な女の�
 `--voice-caption`、`--style-caption`、`--seed` はそれぞれ環境変数 `IRODORI_TTS_VOICE_CAPTION`、`IRODORI_TTS_STYLE_CAPTION`、`IRODORI_TTS_SEED` でも指定でき、CLI が優先されます。seed は 0～18446744073709551615 の整数です。未指定の項目はサーバーの既定値に従います。同じ seed でも文章やモデル、サーバー環境によって音声が完全に一致するとは限りません。発話テキストが `--` で始まる場合は、オプションの後に `--` を置いてください。
 
 5. 2文とも順番どおり再生されること、ログに `speech guard entered`、`speech guard extended`、`speech guard exited` が出ることを確認します。音声終了後の猶予中は `IsSpeaking` が true となり、期限後は false になります。サーバー接続失敗時はアドレス、API パス、トークン、モデル名を確認してください。
+
+## Phase 0: 目スパイク
+
+`EyeSpike` は Windows 11 x64 用の WPF アプリです。**初期状態は OFF**。ON は取得許可だけであり、認証済みの `POST http://127.0.0.1:9877/capture` ごとに Windows の既定カメラを初期化し、JPEG を1枚取得してすぐ解放します。プレビュー・定期取得・外部送信・画像ログ・画像ファイル保存は行いません。画像は応答のためのメモリ上だけに存在し、履歴は保持しません（解放後のメモリの即時消去を保証するものではありません）。API の応答にも `Cache-Control: no-store` を付けます。クライアント側でも画像を保存・キャッシュしないでください。
+
+### 取得方式の比較と出どころ
+
+| 方式 | 特徴・スパイクでの判断 |
+| --- | --- |
+| [MediaCapture](https://learn.microsoft.com/uwp/api/windows.media.capture.mediacapture) | Windows 標準 API。JPEG のメモリ取得、OS のカメラ権限、非同期キャンセルが使えるため採用。初期化は WPF の UI/STA スレッドで実行。 |
+| [OpenCvSharp](https://github.com/shimat/opencvsharp) | Apache-2.0。画像処理には便利だが、OpenCV 本体・Windows ネイティブランタイムの配布とライセンス確認が増えるため未導入。 |
+| [DirectShow](https://learn.microsoft.com/windows/win32/directshow/directshow) | Windows 標準の旧 API。COM/filter graph の管理が必要で、新規実装では MediaCapture を優先。ラッパーは未導入。 |
+
+外部カメラライブラリ・カスタムノードは追加していません。MediaCapture とホットキーの user32 は Microsoft の Windows OS API（Windows のライセンスに従う）です。.NET/WPF/ASP.NET Core は [Microsoft dotnet](https://github.com/dotnet) の公式実装（MIT、SDK 同梱の第三者通知も参照）。カメラ処理自体にネットワーク通信・ファイル書込みはなく、必要な権限は Windows のカメラアクセスのみです。NuGet は公式 nuget.org の既存テスト用パッケージ（xUnit: Apache-2.0、Microsoft.NET.Test.Sdk: MIT）だけを使用します。SDK の Windows ターゲット参照はビルド時に復元されます。
+
+### API と操作
+
+- トークンは環境変数 `EYE_SPIKE_TOKEN` に設定し、`Authorization` ヘッダーに `Bearer`、半角スペース、トークンの順で渡します。URL・ソース・ログには入れないでください。CORS は許可しません。
+- バインド先は **127.0.0.1:9877 固定**で、`ASPNETCORE_URLS` 等でも外部公開しません。API から ON にする機能はありません。
+- 画面のボタン、または **Ctrl + Shift + F8**（他アプリにフォーカス中も有効）で ON/OFF。ホットキーが他アプリと競合するなど登録できない場合は、起動を継続して画面に「ホットキー利用不可（画面ボタンのみ）」と表示します。状態ウィンドウは最前面で表示し、取得時は最小化から自動復元します。
+- `● カメラ使用中`（赤）は初期化前から解放まで表示します。ON の要求待ち状態とは区別します。OFF 操作は進行中の取得をキャンセルし、解放完了を待ちます。ウィンドウを閉じる時も同じ処理を行います。OFF の間は取得層を呼びません。
+- 応答: `200 image/jpeg`、認証失敗 `401`、OFF `409`、カメラなし・権限拒否・競合・取得タイムアウト（10秒）・キャンセル `503`。同時要求はキューに入れず拒否し、エラー本文にデバイス情報は出しません。
+- `X-Image-Width` / `X-Image-Height`: 実際の解像度。`X-Capture-Ms`: 初期化・JPEG 取得・メモリ読取り・解放を含む時間。`X-Process-Cpu-Percent`: 同期間のプロセス CPU 時間を論理 CPU 数で正規化した概算（他の処理も含む）。GPU 使用率は自動測定せず、タスクマネージャーで記録します。
+
+本スパイクでは定期取得と変化検知は実装せず、明示的な単発要求のみを検証します。低頻度取得が必要になった場合も、利用者が条件を許可した時だけ1fps以下に制限し、OFF を必ず優先してください。画素の変化だけで本人の在席を断定することはできません。
+
+### カメラ・サーバー不要のテスト
+
+取得層は `ICameraCapture` で抽象化し、`EyeSpike.Core` は Windows 非依存です。xUnit はフェイク取得層とインメモリ HTTP コンテキストを使い、ポートを開かずに認証、OFF、JPEG 応答・計測値、使用中状態、キャンセル・解放、同時要求と失敗処理を確認します。
+
+```powershell
+dotnet test EyeSpike.Tests -c Release
+dotnet build EyeSpike -c Release
+```
+
+### Windows 11 実機検証
+
+1. .NET 10 SDK、接続済みのカメラ、Windows の「設定 → プライバシーとセキュリティ → カメラ」でカメラアクセスとデスクトップアプリのアクセス許可を確認します。他のカメラアプリを閉じます。カメラの型番・ドライバー・Windows バージョンを記録してください。
+2. リポジトリのルートで上記のビルド・テストを実行します。PowerShell 7 で、シークレット管理から十分に長いランダムなトークンを `EYE_SPIKE_TOKEN` に設定して `dotnet run --project EyeSpike -c Release` を起動します。未設定の場合は「EYE_SPIKE_TOKEN が未設定」、ポート `9877` が占有中の場合は「API ポート 9877 は使用中」と表示して起動を中止します。トークン値やカメラ情報などの例外詳細は表示しません。Ctrl + Shift + F8 が他アプリと競合する環境では、アプリが起動し、画面に「ホットキー利用不可（画面ボタンのみ）」と出ることを確認してください。その場合も画面ボタンから ON/OFF できます。別の PowerShell 7 にも同じトークンを設定します。
+3. OFF のまま以下を実行し `409`、画像なし、カメラ LED/Windows 使用表示なしを確認します。トークンを省略・変更して `401` となることも確認します。
+
+```powershell
+$headers = @{ Authorization = [string]::Concat("Bearer ", $env:EYE_SPIKE_TOKEN) }
+$r = Invoke-WebRequest -Method Post -Uri http://127.0.0.1:9877/capture `
+    -Headers $headers -SkipHttpErrorCheck
+$r.StatusCode
+$r.Headers
+```
+
+4. ボタンで ON にしても LED が点灯せず、要求待ちの表示になることを確認します。上記要求を1回実行し、`200`、`image/jpeg`、非空の `$r.Content`、解像度・遅延・CPU ヘッダー、取得中の赤い画面表示とカメラ LED、終了後の解放を確認します。画像はこのクライアントのメモリ内だけで確認し、`-OutFile` は使いません。確認後 `$r = $null` とします。カメラによって初回画像の露出が安定せず暗くなることがあるため、画質も確認してください。継続プレビューでのウォームアップは行いません。
+5. 別アプリにフォーカスを移して Ctrl + Shift + F8 で OFF にし、要求を繰り返してすべて `409` となり、カメラが一切起動しないことを確認します。取得中にも OFF、ウィンドウの閉じる操作を試し、取得が中断され LED が消えることを確認します。
+6. カメラ切断、他アプリによる占有、カメラ権限拒否をそれぞれ試し `503` と使用中表示の解除を確認します。`Get-NetTCPConnection -LocalPort 9877 -State Listen` の `LocalAddress` が `127.0.0.1` だけであることを確認します。
+7. タスクマネージャーの EyeSpike/dotnet プロセスの CPU・GPU・GPU エンジン表示を観測し、OFF、ON 待機、単発取得を同じ条件で比較します。GPU は CPU メモリでの取得でもドライバー処理に使われる可能性があります。短いピークは見逃すため、観測できなければ「測定不可」と記録し、0% と推定しないでください。遅延は複数回のヘッダー値から中央値・最大値を記録します。記録には型番、実解像度、遅延、CPU/GPU、権限状態だけを含め、画像やトークンは含めません。
+
+実機の画質・デバイス互換性・LED の挙動・CPU/GPU 値は Windows 上で確認が必要です。このアプリは画像保存先を持ちません。将来保存を追加する場合は、利用者の明示的な許可、保存先、保持期間、削除手順を先に定義してください。
