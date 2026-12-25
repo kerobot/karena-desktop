@@ -31,6 +31,8 @@ dotnet run --project EarSpike C:\temp\test1.wav C:\temp\silero_vad.onnx C:\temp\
 
 `MouthSpike` は外部の Irodori-TTS サーバーに OpenAI 互換の `/v1/audio/speech` リクエストを送り、WAV 応答を NAudio で再生する CLI です。テキストは FIFO キューで処理され、1つの発話が再生されるまで次の合成・再生を開始しません。発話中ガードの期限は音声の長さと猶予時間を加算し、開始・延長・終了をログに出します。合成クライアントと再生器はインターフェースで差し替えられるため、テストはサーバーや音声デバイスなしで実行できます。
 
+確認した [Irodori-Rust の実装](https://github.com/HELPMEEADICE/Irodori-Rust/blob/9370067e990805fe9af3a9067979022bc5b71a3f/src/server.rs#L491-L568) では、OpenAI 互換 API も `voice_caption`、`style_caption`、`seed` を合成処理に渡すため、既存の API を維持しています。これらは Irodori-Rust の拡張であり、他の OpenAI 互換サーバーや異なるバージョンでは対応しているとは限りません。
+
 ### テスト
 
 リポジトリのルートで実行します。
@@ -53,4 +55,12 @@ $env:IRODORI_TTS_VOICE = "default"
 dotnet run --project MouthSpike -c Release -- "こんにちは、カレナ。" "続けてもう一度話します。"
 ```
 
-4. 2文とも順番どおり再生されること、ログに `speech guard entered`、`speech guard extended`、`speech guard exited` が出ることを確認します。音声終了後の猶予中は `IsSpeaking` が true となり、期限後は false になります。サーバー接続失敗時はアドレス、API パス、トークン、モデル名を確認してください。
+4. 声色と雰囲気を指定し、同じ seed で複数回合成して声の再現性を比較します。
+
+```powershell
+dotnet run --project MouthSpike -c Release -- --voice-caption "元気な女の子の声。高すぎず、少し高め。" --style-caption "明るく元気に、親しみを込めて話す。" --seed 42 "こんにちは、カレナ。" "続けてもう一度話します。"
+```
+
+`--voice-caption`、`--style-caption`、`--seed` はそれぞれ環境変数 `IRODORI_TTS_VOICE_CAPTION`、`IRODORI_TTS_STYLE_CAPTION`、`IRODORI_TTS_SEED` でも指定でき、CLI が優先されます。seed は 0～18446744073709551615 の整数です。未指定の項目はサーバーの既定値に従います。同じ seed でも文章やモデル、サーバー環境によって音声が完全に一致するとは限りません。発話テキストが `--` で始まる場合は、オプションの後に `--` を置いてください。
+
+5. 2文とも順番どおり再生されること、ログに `speech guard entered`、`speech guard extended`、`speech guard exited` が出ることを確認します。音声終了後の猶予中は `IsSpeaking` が true となり、期限後は false になります。サーバー接続失敗時はアドレス、API パス、トークン、モデル名を確認してください。
