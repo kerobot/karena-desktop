@@ -2,6 +2,14 @@ using MouthSpike;
 
 if (args is ["--serve"])
 {
+    var tailSetting = Environment.GetEnvironmentVariable("MOUTH_GUARD_TAIL_MS");
+    if (tailSetting is not null &&
+        (!int.TryParse(tailSetting, out var tailValue) || tailValue is < 0 or > 60000))
+    {
+        Console.Error.WriteLine("MOUTH_GUARD_TAIL_MS must be an integer between 0 and 60000.");
+        return 2;
+    }
+    var guardTail = TimeSpan.FromMilliseconds(tailSetting is null ? 1500 : int.Parse(tailSetting));
     var apiToken = Environment.GetEnvironmentVariable("MOUTH_SPIKE_API_TOKEN");
     var ttsToken = Environment.GetEnvironmentVariable("IRODORI_TTS_TOKEN");
     var serveModel = Environment.GetEnvironmentVariable("IRODORI_TTS_MODEL");
@@ -22,7 +30,7 @@ if (args is ["--serve"])
         Environment.GetEnvironmentVariable("IRODORI_TTS_STYLE_CAPTION"),
         ulong.TryParse(Environment.GetEnvironmentVariable("IRODORI_TTS_SEED"), out var seed) ? seed : null);
     await using var serveQueue = new SpeechPlaybackQueue(serveTtsClient, new NAudioWavePlayer(), serveGuard,
-        log: message => Console.Error.WriteLine($"{DateTimeOffset.Now:HH:mm:ss.fff zzz} [mouth] {message}"));
+        guardTail, message => Console.Error.WriteLine($"{DateTimeOffset.Now:HH:mm:ss.fff zzz} [mouth] {message}"));
     await using var app = MouthApi.Create(serveQueue, serveGuard, apiToken);
     Console.Error.WriteLine("Mouth API listening on 127.0.0.1:9878.");
     await app.RunAsync();

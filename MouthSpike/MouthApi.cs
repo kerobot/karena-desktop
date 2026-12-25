@@ -64,7 +64,7 @@ public sealed class MouthApiService
             return Task.CompletedTask;
         }
 
-        return context.Response.WriteAsJsonAsync(new { isSpeaking = _guard.IsSpeaking, expiresAt = _guard.ExpiresAt });
+        return context.Response.WriteAsJsonAsync(_guard.Snapshot());
     }
 
     public async Task HandleSpeakAsync(HttpContext context)

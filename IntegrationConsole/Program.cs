@@ -47,6 +47,16 @@ if (string.IsNullOrWhiteSpace(mouthToken) || string.IsNullOrWhiteSpace(earToken)
 }
 
 var mouthUrl = Environment.GetEnvironmentVariable("MOUTH_SPIKE_API_URL") ?? "http://127.0.0.1:9878/";
+SpeechFilterOptions filterOptions;
+try
+{
+    filterOptions = SpeechFilterOptions.FromEnvironment(Environment.GetEnvironmentVariable);
+}
+catch (ArgumentException exception)
+{
+    Console.Error.WriteLine(exception.Message);
+    return 2;
+}
 using var mouth = new MouthClient(mouthToken, new Uri(mouthUrl));
 using var shutdown = new CancellationTokenSource();
 Console.CancelKeyPress += (_, eventArgs) =>
@@ -69,7 +79,7 @@ catch (Exception exception)
 if (!arguments.Contains("--bridge"))
 {
     var listener = new EarListener(vadModel, whisperModel, mouth, new EchoResponseGenerator(),
-        utterance => earEvents.Publish(utterance), bridgeMode: false);
+        utterance => earEvents.Publish(utterance), filterOptions, bridgeMode: false);
     try
     {
         await listener.RunAsync(shutdown.Token);
@@ -91,7 +101,7 @@ try
 {
     using var session = new BridgeSession(lockPath, transport, incomingDirection: "mouth");
     var listener = new EarListener(vadModel, whisperModel, mouth, new BridgeResponseGenerator(session),
-        utterance => earEvents.Publish(utterance), bridgeMode: true);
+        utterance => earEvents.Publish(utterance), filterOptions, bridgeMode: true);
     await listener.RunAsync(shutdown.Token);
     return 0;
 }

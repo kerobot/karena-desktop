@@ -1,6 +1,5 @@
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
-using System.Text.Json;
 using MouthSpike;
 
 namespace IntegrationConsole;
@@ -24,12 +23,15 @@ public sealed class MouthClient : IDisposable
     }
 
     public async Task<bool> IsSpeakingAsync(CancellationToken cancellationToken)
+        => (await GetStatusAsync(cancellationToken)).IsSpeaking;
+
+    public async Task<GuardSnapshot> GetStatusAsync(CancellationToken cancellationToken)
     {
         using var request = CreateRequest(HttpMethod.Get, new Uri(_baseAddress, "status"));
         using var response = await _httpClient.SendAsync(request, cancellationToken);
         response.EnsureSuccessStatusCode();
-        using var document = JsonDocument.Parse(await response.Content.ReadAsStreamAsync(cancellationToken));
-        return document.RootElement.GetProperty("isSpeaking").GetBoolean();
+        return await response.Content.ReadFromJsonAsync<GuardSnapshot>(cancellationToken: cancellationToken)
+            ?? throw new InvalidDataException("The mouth service returned an empty guard status.");
     }
 
     public async Task<SpeakResponse> SpeakAsync(

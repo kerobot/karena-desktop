@@ -23,8 +23,10 @@ Run `dotnet run --project MouthSpike -c Release -- --serve`. The service binds t
 Returns `200 application/json` with `Cache-Control: no-store`:
 
 ```json
-{"isSpeaking":true,"expiresAt":"2026-01-01T00:00:01Z"}
+{"isSpeaking":true,"expiresAt":"2026-01-01T00:00:01Z","historySince":"2025-12-31T23:59:00Z","intervals":[{"start":"2026-01-01T00:00:00Z","end":"2026-01-01T00:00:01Z"}]}
 ```
+
+`intervals` records recent guard intervals (at most two minutes and 4096 intervals); `historySince` is the earliest time for which this response has complete history. The guard remains active throughout actual playback and for `MOUTH_GUARD_TAIL_MS` after playback (default 1500 ms). During playback, the expiry is renewed and the console polls status. The expiry remains finite if the mouth process stops. The ear rejects any segment overlapping an interval, or beginning before `historySince`. When status is unavailable, the ear normally drops segments. After a confirmed connection refusal and a previously valid status, it resumes only for segments beginning after both the last observed expiry and 60 seconds after the first refusal. Without a prior valid status it waits for the service to become available.
 
 ### `POST /speak`
 

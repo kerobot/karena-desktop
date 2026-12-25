@@ -26,7 +26,7 @@ public sealed class SpeechPlaybackQueue : IAsyncDisposable
         _audioPlayer = audioPlayer ?? throw new ArgumentNullException(nameof(audioPlayer));
         _guard = guard ?? throw new ArgumentNullException(nameof(guard));
         _log = log ?? Console.WriteLine;
-        _guardTail = guardTail ?? TimeSpan.FromMilliseconds(500);
+        _guardTail = guardTail ?? TimeSpan.FromMilliseconds(1500);
         if (_guardTail < TimeSpan.Zero)
         {
             throw new ArgumentOutOfRangeException(nameof(guardTail));
@@ -74,10 +74,17 @@ public sealed class SpeechPlaybackQueue : IAsyncDisposable
                 synthesis.Stop();
                 Log(speech, $"synthesis completed in {synthesis.Elapsed.TotalMilliseconds:F0} ms");
                 var duration = _audioPlayer.GetDuration(audio);
-                _guard.Extend(duration + _guardTail);
+                _guard.BeginPlayback(duration, _guardTail);
                 Log(speech, "playback started");
                 var playback = Stopwatch.StartNew();
-                await _audioPlayer.PlayAsync(audio).ConfigureAwait(false);
+                try
+                {
+                    await _audioPlayer.PlayAsync(audio).ConfigureAwait(false);
+                }
+                finally
+                {
+                    _guard.EndPlayback();
+                }
                 playback.Stop();
                 Log(speech, $"playback completed in {playback.Elapsed.TotalMilliseconds:F0} ms");
                 speech.Completion.TrySetResult(new SpeechPlaybackTimings(

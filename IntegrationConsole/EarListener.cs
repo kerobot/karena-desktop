@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using System.Threading.Channels;
 using Bridge;
 using MouthSpike;
 using NAudio.Wave;
@@ -16,12 +15,15 @@ internal sealed class EarListener(
     MouthClient mouth,
     IResponseGenerator responseGenerator,
     Action<Utterance> publishEvent,
+    SpeechFilterOptions filterOptions,
     bool bridgeMode)
 {
     private const string InitialPrompt = "カレナ、カレナさん、カレナちゃん。";
     private readonly UtteranceDeduplicator _deduplicator = new();
     private volatile bool _muted;
     private int _muteGeneration;
+    private GuardSnapshot? _lastGuard;
+    private DateTimeOffset? _disconnectedAt;
 
     public async Task RunAsync(CancellationToken cancellationToken)
     {
@@ -40,14 +42,9 @@ internal sealed class EarListener(
             .Build();
 #pragma warning restore CS0618
 
-        var frames = Channel.CreateBounded<float[]>(new BoundedChannelOptions(128)
-        {
-            SingleReader = true,
-            SingleWriter = true,
-            FullMode = BoundedChannelFullMode.Wait
-        });
+        var frames = new AudioFrameBuffer();
         var pendingSamples = new List<float>(512);
-        var droppedFrames = 0;
+        var pendingStart = DateTimeOffset.MinValue;
         using var hotkey = new GlobalMuteHotkey(ToggleMute);
         if (!hotkey.IsAvailable)
             ConsoleLog.Write("ear", "Global Ctrl+Shift+F9 unavailable; press M in this console to mute/unmute.",
@@ -63,6 +60,7 @@ internal sealed class EarListener(
         };
         capture.DataAvailable += (_, eventArgs) =>
         {
+            var bufferStart = DateTimeOffset.UtcNow - TimeSpan.FromSeconds(eventArgs.BytesRecorded / 32000.0);
             if (_muted)
             {
                 pendingSamples.Clear();
@@ -71,12 +69,14 @@ internal sealed class EarListener(
 
             for (var offset = 0; offset + 1 < eventArgs.BytesRecorded; offset += 2)
             {
+                if (pendingSamples.Count == 0)
+                    pendingStart = bufferStart + TimeSpan.FromSeconds(offset / 32000.0);
                 pendingSamples.Add(BitConverter.ToInt16(eventArgs.Buffer, offset) / 32768f);
                 if (pendingSamples.Count != 512)
                     continue;
 
-                if (!frames.Writer.TryWrite(pendingSamples.ToArray()))
-                    Interlocked.Exchange(ref droppedFrames, 1);
+                frames.TryWrite(new AudioFrame(pendingSamples.ToArray(), pendingStart,
+                    pendingStart + TimeSpan.FromMilliseconds(32)));
                 pendingSamples.Clear();
             }
         };
@@ -84,12 +84,13 @@ internal sealed class EarListener(
         {
             if (eventArgs.Exception is not null)
                 ConsoleLog.Write("ear", $"Microphone stopped: {eventArgs.Exception.Message}", ConsoleColor.Red);
-            frames.Writer.TryComplete(eventArgs.Exception);
+            frames.Complete(eventArgs.Exception);
         };
 
         capture.StartRecording();
         ConsoleLog.Write("ear", "● Microphone active (16 kHz mono; audio is not saved).", ConsoleColor.Red);
         var segmenter = new StreamingSpeechSegmenter(vad.SilenceFrames, vad.PaddingFrames);
+        var segmentStart = DateTimeOffset.MinValue;
         var muteGeneration = Volatile.Read(ref _muteGeneration);
         var fallbackKeys = hotkey.IsAvailable
             ? Task.CompletedTask
@@ -97,33 +98,57 @@ internal sealed class EarListener(
 
         try
         {
-            await foreach (var frame in frames.Reader.ReadAllAsync(cancellationToken))
+            await foreach (var frame in frames.ReadAllAsync(cancellationToken))
             {
                 var currentMuteGeneration = Volatile.Read(ref _muteGeneration);
                 if (currentMuteGeneration != muteGeneration)
                 {
+                    frames.DiscardPending();
+                    frames.ConsumeOverflow();
                     segmenter.Reset();
                     vad.Reset();
                     muteGeneration = currentMuteGeneration;
+                    continue;
                 }
                 if (_muted)
                     continue;
-                if (Interlocked.Exchange(ref droppedFrames, 0) != 0)
+                if (frames.ConsumeOverflow() || DateTimeOffset.UtcNow - frame.End > TimeSpan.FromMilliseconds(250))
                 {
+                    frames.DiscardPending();
                     segmenter.Reset();
                     vad.Reset();
-                    ConsoleLog.Write("ear", "Audio backlog exceeded; discarded partial segment.", ConsoleColor.Yellow);
+                    ConsoleLog.Write("ear", "Audio backlog exceeded; discarded stale frames and partial segment.",
+                        ConsoleColor.Yellow);
+                    continue;
                 }
 
-                var probability = vad.ProcessFrame(frame);
+                var probability = vad.ProcessFrame(frame.Samples);
                 var wasInSpeech = segmenter.IsInSpeech;
-                var completed = segmenter.AddFrame(frame, probability);
+                var completed = segmenter.AddFrame(frame.Samples, probability);
                 if (!wasInSpeech && segmenter.IsInSpeech)
+                {
+                    segmentStart = frame.Start - TimeSpan.FromMilliseconds(vad.PaddingFrames * 32);
                     ConsoleLog.Write("ear", "VAD speech detected.", ConsoleColor.Cyan);
+                }
                 if (completed is not null)
-                    await ProcessSegmentAsync(completed, segmenter.LastEndReason ?? "unknown",
-                        processor, mouth, responseGenerator, bridgeMode,
-                        cancellationToken);
+                {
+                    try
+                    {
+                        await ProcessSegmentAsync(completed, segmenter.LastSpeechSamples, segmentStart, frame.End,
+                            segmenter.LastEndReason ?? "unknown", processor, mouth, responseGenerator, bridgeMode,
+                            cancellationToken);
+                    }
+                    finally
+                    {
+                        var discarded = frames.DiscardPending();
+                        frames.ConsumeOverflow();
+                        segmenter.Reset();
+                        vad.Reset();
+                        if (discarded > 0)
+                            ConsoleLog.Write("ear", $"Discarded {discarded} buffered frames after processing.",
+                                ConsoleColor.Yellow);
+                    }
+                }
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -132,7 +157,7 @@ internal sealed class EarListener(
         finally
         {
             capture.StopRecording();
-            frames.Writer.TryComplete();
+            frames.Complete();
         }
 
         await fallbackKeys;
@@ -140,6 +165,9 @@ internal sealed class EarListener(
 
     private async Task ProcessSegmentAsync(
         float[] audio,
+        int speechSamples,
+        DateTimeOffset start,
+        DateTimeOffset end,
         string endReason,
         WhisperProcessor processor,
         MouthClient mouth,
@@ -150,31 +178,77 @@ internal sealed class EarListener(
         var segmentFinishedAt = Stopwatch.GetTimestamp();
         ConsoleLog.Write("ear", $"VAD segment ended ({audio.Length / 16000.0:F2} s, {endReason}).",
             ConsoleColor.Cyan);
-        bool speaking;
         try
         {
-            speaking = await mouth.IsSpeakingAsync(cancellationToken);
+            _lastGuard = await mouth.GetStatusAsync(cancellationToken);
+            if (_lastGuard.Intervals is null || _lastGuard.HistorySince == default)
+                throw new InvalidDataException("Mouth guard history is unavailable.");
+            _disconnectedAt = null;
         }
         catch (Exception exception) when (exception is not OperationCanceledException ||
             !cancellationToken.IsCancellationRequested)
         {
-            speaking = false;
-            ConsoleLog.Write("mouth", $"Speaking status unavailable; continuing ({exception.GetType().Name}).",
+            ConsoleLog.Write("mouth", $"Speaking status unavailable ({exception.GetType().Name}).",
                 ConsoleColor.Yellow);
+            var refused = exception is HttpRequestException { InnerException: System.Net.Sockets.SocketException
+                { SocketErrorCode: System.Net.Sockets.SocketError.ConnectionRefused } };
+            if (refused)
+                _disconnectedAt ??= DateTimeOffset.UtcNow;
+            else
+                _disconnectedAt = null;
+            if (!refused || _lastGuard is null || _lastGuard.Intervals is null ||
+                _lastGuard.HistorySince == default || _disconnectedAt is null ||
+                !SpeechFilter.CanContinueAfterDisconnect(start, _disconnectedAt.Value, _lastGuard.ExpiresAt))
+            {
+                ConsoleLog.Write("ear", "Dropped segment: mouth guard status is unknown or not expired.",
+                    ConsoleColor.Yellow);
+                return;
+            }
         }
 
-        if (speaking)
+        if (SpeechFilter.OverlapsGuard(start, end, _lastGuard))
         {
-            ConsoleLog.Write("ear", "Dropped segment: mouth playback guard is active.", ConsoleColor.Yellow);
+            ConsoleLog.Write("ear", "Dropped segment: overlaps mouth playback guard or guard history is unavailable.",
+                ConsoleColor.Yellow);
+            return;
+        }
+
+        if (SpeechFilter.IsTooShort(speechSamples, filterOptions.MinimumSpeechMs))
+        {
+            ConsoleLog.Write("ear", $"Dropped segment: speech shorter than {filterOptions.MinimumSpeechMs} ms.",
+                ConsoleColor.Yellow);
             return;
         }
 
         var recognitionTimer = Stopwatch.StartNew();
         var transcript = new System.Text.StringBuilder();
-        await foreach (var result in processor.ProcessAsync(audio.AsMemory(), cancellationToken))
-            transcript.Append(result.Text);
+        var noSpeech = false;
+        try
+        {
+            await processor.ProcessWithUtf8HandlerAsync(audio.AsMemory(), result =>
+            {
+                if (SpeechFilter.IsNoSpeech(result.NoSpeechProbability, filterOptions.NoSpeechThreshold))
+                {
+                    noSpeech = true;
+                    ConsoleLog.Write("ear", $"Dropped segment: Whisper no-speech probability {result.NoSpeechProbability:F3}.",
+                        ConsoleColor.Yellow);
+                }
+                else
+                {
+                    transcript.Append(System.Text.Encoding.UTF8.GetString(result.TextUtf8));
+                }
+            }, cancellationToken);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException ||
+            !cancellationToken.IsCancellationRequested)
+        {
+            ConsoleLog.Write("ear", $"Dropped segment: Whisper recognition failed ({exception.GetType().Name}).",
+                ConsoleColor.Yellow);
+            return;
+        }
         recognitionTimer.Stop();
 
+        if (noSpeech) return;
         var text = transcript.ToString().Trim();
         if (string.IsNullOrWhiteSpace(text))
         {
@@ -230,7 +304,9 @@ internal sealed class EarListener(
                 : $"echo id {response.Id}; generation {responseTimer.Elapsed.TotalMilliseconds:F0} ms",
             ConsoleColor.Blue);
 
-        MouthSpike.SpeakResponse playback;
+        SpeakResponse playback;
+        using var monitorCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var monitor = MonitorPlaybackGuardAsync(mouth, monitorCancellation.Token);
         try
         {
             playback = await mouth.SpeakAsync(response.Id, response.Timestamp, response.Text, cancellationToken);
@@ -242,6 +318,11 @@ internal sealed class EarListener(
                 ConsoleColor.Yellow);
             return;
         }
+        finally
+        {
+            monitorCancellation.Cancel();
+            await monitor;
+        }
         var speechEndToPlayback = Math.Max(0,
             Stopwatch.GetElapsedTime(segmentFinishedAt).TotalMilliseconds - playback.PlaybackMs);
         ConsoleLog.Write("mouth",
@@ -251,6 +332,36 @@ internal sealed class EarListener(
             $"speech end to playback start ~{Math.Max(0, speechEndToPlayback):F0} ms " +
             $"(recognition {recognitionTimer.Elapsed.TotalMilliseconds:F0} + response {responseTimer.Elapsed.TotalMilliseconds:F0} + synthesis {playback.SynthesisMs:F0})",
             ConsoleColor.White);
+    }
+
+    private async Task MonitorPlaybackGuardAsync(MouthClient mouth, CancellationToken cancellationToken)
+    {
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            try
+            {
+                var snapshot = await mouth.GetStatusAsync(cancellationToken);
+                if (snapshot.HistorySince != default && snapshot.Intervals is not null)
+                    _lastGuard = snapshot;
+                await Task.Delay(100, cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception exception) when (exception is HttpRequestException or InvalidDataException or
+                System.Text.Json.JsonException or TaskCanceledException)
+            {
+                try
+                {
+                    await Task.Delay(100, cancellationToken);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    return;
+                }
+            }
+        }
     }
 
     private void ToggleMute()
