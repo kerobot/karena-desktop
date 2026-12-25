@@ -1,8 +1,9 @@
 using MouthSpike;
 
-if (args.Length == 0 || args.Any(string.IsNullOrWhiteSpace))
+if (!CommandLineOptions.TryParse(args, Environment.GetEnvironmentVariable, out var options, out var error))
 {
-    Console.Error.WriteLine("Usage: MouthSpike <text to speak> [<next text to speak> ...]");
+    Console.Error.WriteLine(error);
+    Console.Error.WriteLine("Usage: MouthSpike [--voice-caption <text>] [--style-caption <text>] [--seed <uint64>] <text to speak> [<next text to speak> ...]");
     return 2;
 }
 
@@ -18,9 +19,11 @@ var endpoint = Environment.GetEnvironmentVariable("IRODORI_TTS_URL") ?? "http://
 var voice = Environment.GetEnvironmentVariable("IRODORI_TTS_VOICE") ?? "default";
 using var httpClient = new HttpClient();
 using var guard = new SpeechActivityGuard();
-var ttsClient = new IrodoriTtsClient(httpClient, new Uri(endpoint), token, model, voice);
+var ttsClient = new IrodoriTtsClient(
+    httpClient, new Uri(endpoint), token, model, voice,
+    options!.VoiceCaption, options.StyleCaption, options.Seed);
 await using var queue = new SpeechPlaybackQueue(ttsClient, new NAudioWavePlayer(), guard);
-foreach (var text in args)
+foreach (var text in options.Texts)
 {
     await queue.EnqueueAsync(text);
 }

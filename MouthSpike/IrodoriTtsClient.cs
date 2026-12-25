@@ -1,5 +1,7 @@
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace MouthSpike;
 
@@ -14,14 +16,21 @@ public sealed class IrodoriTtsClient : ITextToSpeechClient
     private readonly Uri _speechEndpoint;
     private readonly string _model;
     private readonly string _voice;
+    private readonly string? _voiceCaption;
+    private readonly string? _styleCaption;
+    private readonly ulong? _seed;
 
-    public IrodoriTtsClient(HttpClient httpClient, Uri baseAddress, string token, string model, string voice = "default")
+    public IrodoriTtsClient(
+        HttpClient httpClient, Uri baseAddress, string token, string model, string voice = "default",
+        string? voiceCaption = null, string? styleCaption = null, ulong? seed = null)
     {
         ArgumentNullException.ThrowIfNull(httpClient);
         ArgumentNullException.ThrowIfNull(baseAddress);
         ArgumentException.ThrowIfNullOrWhiteSpace(token);
         ArgumentException.ThrowIfNullOrWhiteSpace(model);
         ArgumentException.ThrowIfNullOrWhiteSpace(voice);
+        if (voiceCaption is not null) ArgumentException.ThrowIfNullOrWhiteSpace(voiceCaption);
+        if (styleCaption is not null) ArgumentException.ThrowIfNullOrWhiteSpace(styleCaption);
 
         if (!baseAddress.IsAbsoluteUri || (baseAddress.Scheme != Uri.UriSchemeHttp && baseAddress.Scheme != Uri.UriSchemeHttps) || !baseAddress.IsLoopback)
         {
@@ -32,6 +41,9 @@ public sealed class IrodoriTtsClient : ITextToSpeechClient
         _speechEndpoint = new Uri(EnsureTrailingSlash(baseAddress), "v1/audio/speech");
         _model = model;
         _voice = voice;
+        _voiceCaption = voiceCaption;
+        _styleCaption = styleCaption;
+        _seed = seed;
         Token = token;
     }
 
@@ -48,8 +60,11 @@ public sealed class IrodoriTtsClient : ITextToSpeechClient
                 model = _model,
                 input = text,
                 voice = _voice,
-                response_format = "wav"
-            })
+                response_format = "wav",
+                voice_caption = _voiceCaption,
+                style_caption = _styleCaption,
+                seed = _seed
+            }, options: new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull })
         };
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token);
 
