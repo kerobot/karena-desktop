@@ -2,8 +2,10 @@ using System.Text;
 using Bridge;
 using IntegrationConsole;
 
-Console.OutputEncoding = new UTF8Encoding(false);
-Console.SetError(new StreamWriter(Console.OpenStandardError(), new UTF8Encoding(false)) { AutoFlush = true });
+var utf8 = new UTF8Encoding(false);
+Console.InputEncoding = utf8;
+Console.OutputEncoding = utf8;
+Console.SetError(new StreamWriter(Console.OpenStandardError(), utf8) { AutoFlush = true });
 var arguments = args.ToHashSet(StringComparer.Ordinal);
 if (args.Any(argument => argument is not ("--bridge" or "--capture-eye")) ||
     (arguments.Contains("--bridge") && arguments.Contains("--capture-eye")) || arguments.Count != args.Length)

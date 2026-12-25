@@ -1,4 +1,10 @@
+using System.Text;
 using MouthSpike;
+
+var utf8 = new UTF8Encoding(false);
+Console.InputEncoding = utf8;
+Console.OutputEncoding = utf8;
+Console.SetError(new StreamWriter(Console.OpenStandardError(), utf8) { AutoFlush = true });
 
 if (args is ["--serve"])
 {
