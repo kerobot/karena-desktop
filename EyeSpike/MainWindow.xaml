@@ -11,7 +11,7 @@
         <TextBlock x:Name="Status" FontSize="22" FontWeight="Bold" Text="カメラ OFF" />
         <Button x:Name="Toggle" Margin="0,15,0,10" Padding="8" Click="Toggle_Click"
                 Content="カメラを ON にする" />
-        <TextBlock Text="Ctrl + Shift + F8: ON / OFF（グローバル）" />
+        <TextBlock x:Name="HotkeyStatus" Margin="0,0,0,8" />
         <TextBlock Text="ON は許可のみ。POST /capture の時だけ取得。" />
     </StackPanel>
 </Window>

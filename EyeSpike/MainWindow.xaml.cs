@@ -13,6 +13,7 @@ public partial class MainWindow : Window
     private HwndSource? source;
     private bool changing;
     private bool closing;
+    private bool hotkeyAvailable;
 
     public MainWindow(CameraController camera)
     {
@@ -27,8 +28,10 @@ public partial class MainWindow : Window
         base.OnSourceInitialized(e);
         source = HwndSource.FromHwnd(new WindowInteropHelper(this).Handle);
         source.AddHook(WindowMessage);
-        if (!RegisterHotKey(source.Handle, 1, 0x0002 | 0x0004 | 0x4000, 0x77))
-            throw new Win32Exception(Marshal.GetLastWin32Error());
+        hotkeyAvailable = HotkeyRegistration.TryRegister(
+            () => RegisterHotKey(source.Handle, 1, 0x0002 | 0x0004 | 0x4000, 0x77));
+        HotkeyStatus.Text = HotkeyRegistration.GetStatusMessage(hotkeyAvailable);
+        HotkeyStatus.Foreground = hotkeyAvailable ? Brushes.DarkGreen : Brushes.DarkOrange;
     }
 
     private IntPtr WindowMessage(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)

@@ -13,21 +13,25 @@ public partial class App : Application
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        var token = Environment.GetEnvironmentVariable("EYE_SPIKE_TOKEN");
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            MessageBox.Show(StartupErrors.TokenNotConfigured, "EyeSpike");
+            Shutdown(1);
+            return;
+        }
+
         try
         {
-            var token = Environment.GetEnvironmentVariable("EYE_SPIKE_TOKEN");
-            if (string.IsNullOrWhiteSpace(token))
-                throw new InvalidOperationException("環境変数 EYE_SPIKE_TOKEN を設定してください。");
             var window = new MainWindow(camera);
             MainWindow = window;
             window.Show();
             server = CaptureApi.Create(camera, token);
             await server.StartAsync();
         }
-        catch (Exception)
+        catch (Exception exception)
         {
-            MessageBox.Show("起動できません。EYE_SPIKE_TOKEN、ポート 9877、ホットキーの競合を確認してください。",
-                "EyeSpike");
+            MessageBox.Show(StartupErrors.GetMessage(exception), "EyeSpike");
             try
             {
                 await camera.SetEnabledAsync(false);

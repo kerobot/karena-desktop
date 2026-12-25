@@ -1,11 +1,60 @@
 using EyeSpike.Core;
 using Microsoft.AspNetCore.Http;
+using System.ComponentModel;
+using System.Net.Sockets;
 
 namespace EyeSpike.Tests;
 
 public class CameraTests
 {
     private const string Token = "unit-test-only";
+
+    [Fact]
+    public void FailedHotkeyRegistrationKeepsButtonOnlyFallbackAvailable()
+    {
+        var attempts = 0;
+        var available = HotkeyRegistration.TryRegister(() =>
+        {
+            attempts++;
+            return false;
+        });
+        Assert.False(available);
+        Assert.Equal(1, attempts);
+        Assert.Equal("ホットキー利用不可（画面ボタンのみ）",
+            HotkeyRegistration.GetStatusMessage(available));
+    }
+
+    [Fact]
+    public void HotkeyRegistrationWin32FailureUsesButtonOnlyFallback()
+    {
+        Assert.False(HotkeyRegistration.TryRegister(
+            () => throw new Win32Exception(5)));
+    }
+
+    [Fact]
+    public void StartupErrorsDistinguishPortConflictWithoutExposingExceptionDetails()
+    {
+        var message = StartupErrors.GetMessage(new IOException(
+            "private host details", new SocketException((int)SocketError.AddressAlreadyInUse)));
+        Assert.Equal("起動できません。API ポート 9877 は使用中です。", message);
+        Assert.DoesNotContain("private host details", message);
+    }
+
+    [Fact]
+    public void StartupErrorsDoNotTreatOtherFailuresAsPortConflicts()
+    {
+        var message = StartupErrors.GetMessage(new IOException("private device details"));
+        Assert.Equal("起動できません。サービスの設定と API ポート 9877 を確認してください。", message);
+        Assert.DoesNotContain("private device details", message);
+    }
+
+    [Fact]
+    public void MissingTokenMessageDoesNotContainASecret()
+    {
+        Assert.Equal("起動できません。環境変数 EYE_SPIKE_TOKEN が未設定です。",
+            StartupErrors.TokenNotConfigured);
+        Assert.DoesNotContain(Token, StartupErrors.TokenNotConfigured);
+    }
 
     [Fact]
     public async Task OffNeverTouchesCameraEvenAfterEnableAndDisable()
