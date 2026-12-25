@@ -2,16 +2,24 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Encodings.Web;
+using System.Text.Unicode;
 
 namespace MouthSpike;
 
 public interface ITextToSpeechClient
 {
     Task<byte[]> SynthesizeAsync(string text, CancellationToken cancellationToken = default);
+    Task<byte[]> SynthesizeAsync(string text, VoiceSettings? settings, CancellationToken cancellationToken = default) =>
+        SynthesizeAsync(text, cancellationToken);
 }
 
 public sealed class IrodoriTtsClient : ITextToSpeechClient
 {
+    private static readonly JsonSerializerOptions LogOptions = new()
+    {
+        Encoder = JavaScriptEncoder.Create(UnicodeRanges.All)
+    };
     private readonly HttpClient _httpClient;
     private readonly Uri _speechEndpoint;
     private readonly string _model;
@@ -19,10 +27,12 @@ public sealed class IrodoriTtsClient : ITextToSpeechClient
     private readonly string? _voiceCaption;
     private readonly string? _styleCaption;
     private readonly ulong? _seed;
+    private readonly Action<string> _log;
 
     public IrodoriTtsClient(
         HttpClient httpClient, Uri baseAddress, string token, string model, string voice = "default",
-        string? voiceCaption = null, string? styleCaption = null, ulong? seed = null)
+        string? voiceCaption = null, string? styleCaption = null, ulong? seed = VoiceSettings.DefaultSeed,
+        Action<string>? log = null)
     {
         ArgumentNullException.ThrowIfNull(httpClient);
         ArgumentNullException.ThrowIfNull(baseAddress);
@@ -41,17 +51,34 @@ public sealed class IrodoriTtsClient : ITextToSpeechClient
         _speechEndpoint = new Uri(EnsureTrailingSlash(baseAddress), "v1/audio/speech");
         _model = model;
         _voice = voice;
-        _voiceCaption = voiceCaption;
-        _styleCaption = styleCaption;
+        _voiceCaption = voiceCaption ?? VoiceSettings.DefaultVoiceCaption;
+        _styleCaption = styleCaption ?? VoiceSettings.DefaultStyleCaption;
         _seed = seed;
+        _log = log ?? Console.Error.WriteLine;
         Token = token;
     }
 
     private string Token { get; }
 
-    public async Task<byte[]> SynthesizeAsync(string text, CancellationToken cancellationToken = default)
+    public Task<byte[]> SynthesizeAsync(string text, CancellationToken cancellationToken = default) =>
+        SynthesizeAsync(text, null, cancellationToken);
+
+    public async Task<byte[]> SynthesizeAsync(
+        string text, VoiceSettings? settings, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(text);
+        if (settings is not null && !settings.IsValid())
+            throw new ArgumentException("Invalid voice settings.", nameof(settings));
+        var voiceCaption = settings?.VoiceCaption ?? _voiceCaption;
+        var styleCaption = settings?.StyleCaption ?? _styleCaption;
+        var seed = settings?.RandomSeed == true ? null : settings?.Seed ?? _seed;
+        if (seed is null)
+        {
+            var bytes = new byte[sizeof(ulong)];
+            Random.Shared.NextBytes(bytes);
+            seed = BitConverter.ToUInt64(bytes);
+        }
+        _log($"synthesis voice {JsonSerializer.Serialize(new { seed, voiceCaption, styleCaption }, LogOptions)}");
 
         using var request = new HttpRequestMessage(HttpMethod.Post, _speechEndpoint)
         {
@@ -61,9 +88,9 @@ public sealed class IrodoriTtsClient : ITextToSpeechClient
                 input = text,
                 voice = _voice,
                 response_format = "wav",
-                voice_caption = _voiceCaption,
-                style_caption = _styleCaption,
-                seed = _seed
+                voice_caption = voiceCaption,
+                style_caption = styleCaption,
+                seed
             }, options: new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull })
         };
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token);

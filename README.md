@@ -14,6 +14,16 @@
 
 区間ログには VAD 終了、認識時間、ウェイクワード、橋の往復時間と両端の発話 ID、TTS 合成・再生、発話終了から再生開始までの概算レイテンシが含まれます。サービス仕様、HTTP エラー、NDJSON の詳細は [`docs/phase-1-apis.md`](docs/phase-1-apis.md) を参照してください。橋モードでは標準出力・入力を SSH トランスポートに接続し、診断ログは標準エラーへ分離します。
 
+### 会話モードと声の調整
+
+「カレナ」で会話モードが始まり、以後はウェイクワードなしでも応答します。口の再生が正常終了するたびに期限をリセットし、期限切れ後は再びウェイクワードが必要です。開始・終了と残り時間はログで確認できます。`CONVERSATION_TIMEOUT_SECONDS`（IntegrationConsole の環境変数、整数1～86400、既定30秒）で変更できます。再生ガードや無音フィルターは会話モード中も有効です。
+
+声の既定値は seed `60`、voice-caption「女の子の声。元気で明るく、少し高めだが高すぎない。柔らかく澄んだ音色で、ほのかな色っぽさがある。」、style-caption「明るく元気に、親しみを込めて話す。好きな人と話すときは少し甘く、照れたような柔らかさが混じる。」です。`MouthSpike --serve` にも適用されます。
+
+各項目の優先順位は **口 API の `/speak` リクエスト > MouthSpike の環境変数 > 上記の既定値**です。CLI モードでは **CLI オプション > 環境変数 > 既定値**です。環境変数は `IRODORI_TTS_VOICE_CAPTION`、`IRODORI_TTS_STYLE_CAPTION`、`IRODORI_TTS_SEED` を MouthSpike のプロセスに設定します。seed には 0～18446744073709551615 の整数、または合成ごとに生成する `random` を指定します。API は `voiceCaption`、`styleCaption`、整数の `seed` または `randomSeed: true` を受け付けます。`randomSeed: true` と `seed` の同時指定はエラーです。
+
+合成ごとに実際に送った caption と seed を口のログに出します。気に入った声の seed を記録し、後から整数で指定してください。同じ seed でも文章・モデル・サーバー環境が異なると完全に同じ音声になるとは限りません。caption はログに表示されるため、秘密情報を含めないでください。
+
 ### 自己ループ対策の調整
 
 各オプションは起動前に該当プロセスの環境変数で設定します。未設定なら既定値を使用します。
@@ -104,7 +114,7 @@ dotnet run --project MouthSpike -c Release -- "こんにちは、カレナ。" "
 dotnet run --project MouthSpike -c Release -- --voice-caption "元気な女の子の声。高すぎず、少し高め。" --style-caption "明るく元気に、親しみを込めて話す。" --seed 42 "こんにちは、カレナ。" "続けてもう一度話します。"
 ```
 
-`--voice-caption`、`--style-caption`、`--seed` はそれぞれ環境変数 `IRODORI_TTS_VOICE_CAPTION`、`IRODORI_TTS_STYLE_CAPTION`、`IRODORI_TTS_SEED` でも指定でき、CLI が優先されます。seed は 0～18446744073709551615 の整数です。未指定の項目はサーバーの既定値に従います。同じ seed でも文章やモデル、サーバー環境によって音声が完全に一致するとは限りません。発話テキストが `--` で始まる場合は、オプションの後に `--` を置いてください。
+`--voice-caption`、`--style-caption`、`--seed` はそれぞれ環境変数 `IRODORI_TTS_VOICE_CAPTION`、`IRODORI_TTS_STYLE_CAPTION`、`IRODORI_TTS_SEED` でも指定でき、CLI が優先されます。seed は 0～18446744073709551615 の整数、または合成ごとに生成する `random` です。未指定の場合の既定値と API の優先順位は上記「会話モードと声の調整」を参照してください。同じ seed でも文章やモデル、サーバー環境によって音声が完全に一致するとは限りません。発話テキストが `--` で始まる場合は、オプションの後に `--` を置いてください。
 
 5. 2文とも順番どおり再生されること、ログに `speech guard entered`、`speech guard extended`、`speech guard exited` が出ることを確認します。音声終了後の猶予中は `IsSpeaking` が true となり、期限後は false になります。サーバー接続失敗時はアドレス、API パス、トークン、モデル名を確認してください。
 

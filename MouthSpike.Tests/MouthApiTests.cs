@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Net;
 using Microsoft.AspNetCore.Http;
 using MouthSpike;
 using Xunit;
@@ -62,6 +63,62 @@ public sealed class MouthApiTests
     }
 
     [Fact]
+    public async Task Speak_PassesVoiceOverridesThroughQueue()
+    {
+        using var guard = new SpeechActivityGuard(_ => { });
+        var tts = new FakeTtsClient();
+        await using var queue = new SpeechPlaybackQueue(tts, new FakeAudioPlayer(), guard);
+        var service = new MouthApiService(queue, guard, Token);
+        var context = NewContext(new SpeakRequest(Guid.NewGuid(), DateTimeOffset.UtcNow, "こんにちは",
+            "指定声", "指定口調", 60));
+
+        await service.HandleSpeakAsync(context);
+
+        Assert.Equal(StatusCodes.Status200OK, context.Response.StatusCode);
+        Assert.Equal(new VoiceSettings("指定声", "指定口調", 60), tts.Settings);
+    }
+
+    [Fact]
+    public async Task Speak_SendsRequestOverridesAndConfiguredFallbacksToIrodori()
+    {
+        using var guard = new SpeechActivityGuard(_ => { });
+        using var handler = new RecordingHandler();
+        using var http = new HttpClient(handler);
+        var logs = new List<string>();
+        var tts = new IrodoriTtsClient(http, new Uri("http://127.0.0.1:9880"),
+            "test-token", "test-model", voiceCaption: "環境声", styleCaption: "環境口調", seed: 10,
+            log: logs.Add);
+        await using var queue = new SpeechPlaybackQueue(tts, new FakeAudioPlayer(), guard);
+        var service = new MouthApiService(queue, guard, Token);
+        var context = NewContext(new SpeakRequest(Guid.NewGuid(), DateTimeOffset.UtcNow, "こんにちは",
+            VoiceCaption: "指定声", Seed: 0));
+
+        await service.HandleSpeakAsync(context);
+
+        Assert.Equal(StatusCodes.Status200OK, context.Response.StatusCode);
+        using var payload = JsonDocument.Parse(handler.Body!);
+        Assert.Equal("指定声", payload.RootElement.GetProperty("voice_caption").GetString());
+        Assert.Equal("環境口調", payload.RootElement.GetProperty("style_caption").GetString());
+        Assert.Equal(0UL, payload.RootElement.GetProperty("seed").GetUInt64());
+        using var logged = JsonDocument.Parse(Assert.Single(logs)["synthesis voice ".Length..]);
+        Assert.Equal(0UL, logged.RootElement.GetProperty("seed").GetUInt64());
+    }
+
+    [Fact]
+    public async Task Speak_RejectsConflictingRandomAndFixedSeed()
+    {
+        using var guard = new SpeechActivityGuard(_ => { });
+        await using var queue = CreateQueue(guard);
+        var service = new MouthApiService(queue, guard, Token);
+        var context = NewContext(new SpeakRequest(Guid.NewGuid(), DateTimeOffset.UtcNow, "こんにちは",
+            Seed: 1, RandomSeed: true));
+
+        await service.HandleSpeakAsync(context);
+
+        Assert.Equal(StatusCodes.Status400BadRequest, context.Response.StatusCode);
+    }
+
+    [Fact]
     public async Task Speak_PreservesPayloadTooLargeStatus()
     {
         using var guard = new SpeechActivityGuard(_ => { });
@@ -95,8 +152,26 @@ public sealed class MouthApiTests
 
     private sealed class FakeTtsClient : ITextToSpeechClient
     {
+        public VoiceSettings? Settings { get; private set; }
         public Task<byte[]> SynthesizeAsync(string text, CancellationToken cancellationToken = default) =>
             Task.FromResult(new byte[] { 1, 2, 3 });
+        public Task<byte[]> SynthesizeAsync(string text, VoiceSettings? settings, CancellationToken cancellationToken = default)
+        {
+            Settings = settings;
+            return SynthesizeAsync(text, cancellationToken);
+        }
+
+    }
+
+    private sealed class RecordingHandler : HttpMessageHandler
+    {
+        public string? Body { get; private set; }
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Body = await request.Content!.ReadAsStringAsync(cancellationToken);
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([1, 2, 3]) };
+        }
     }
 
     private sealed class FakeAudioPlayer : IAudioPlayer

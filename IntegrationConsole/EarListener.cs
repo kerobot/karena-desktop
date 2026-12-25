@@ -16,6 +16,7 @@ internal sealed class EarListener(
     IResponseGenerator responseGenerator,
     Action<Utterance> publishEvent,
     SpeechFilterOptions filterOptions,
+    TimeSpan conversationDuration,
     bool bridgeMode)
 {
     private const string InitialPrompt = "カレナ、カレナさん、カレナちゃん。";
@@ -24,9 +25,12 @@ internal sealed class EarListener(
     private int _muteGeneration;
     private GuardSnapshot? _lastGuard;
     private DateTimeOffset? _disconnectedAt;
+    private readonly ConversationMode _conversation = new(conversationDuration,
+        message => ConsoleLog.Write("conversation", message, ConsoleColor.Green));
 
     public async Task RunAsync(CancellationToken cancellationToken)
     {
+        using var conversation = _conversation;
         if (!OperatingSystem.IsWindows())
             throw new PlatformNotSupportedException("Microphone capture and the global mute hotkey require Windows.");
 
@@ -279,7 +283,7 @@ internal sealed class EarListener(
         var awake = WakeWordDetector.ContainsWakeWord(text);
         ConsoleLog.Write("ear", $"Wake word {(awake ? "detected" : "not detected")}.",
             awake ? ConsoleColor.Green : ConsoleColor.DarkGray);
-        if (!awake)
+        if (!_conversation.ShouldRespond(awake))
             return;
 
         var responseTimer = Stopwatch.StartNew();
@@ -323,6 +327,7 @@ internal sealed class EarListener(
             monitorCancellation.Cancel();
             await monitor;
         }
+        _conversation.ResponseCompleted();
         var speechEndToPlayback = Math.Max(0,
             Stopwatch.GetElapsedTime(segmentFinishedAt).TotalMilliseconds - playback.PlaybackMs);
         ConsoleLog.Write("mouth",

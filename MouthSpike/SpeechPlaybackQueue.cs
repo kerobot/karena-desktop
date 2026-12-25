@@ -41,12 +41,15 @@ public sealed class SpeechPlaybackQueue : IAsyncDisposable
     }
 
     public async Task<SpeechPlaybackTimings> EnqueueWithTimingsAsync(
-        string text, CancellationToken cancellationToken = default, Guid? utteranceId = null)
+        string text, CancellationToken cancellationToken = default, Guid? utteranceId = null,
+        VoiceSettings? voiceSettings = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(text);
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
 
-        var speech = new QueuedSpeech(text, utteranceId);
+        if (voiceSettings is not null && !voiceSettings.IsValid())
+            throw new ArgumentException("Invalid voice settings.", nameof(voiceSettings));
+        var speech = new QueuedSpeech(text, utteranceId, voiceSettings);
         await _queue.Writer.WriteAsync(speech, cancellationToken).ConfigureAwait(false);
         return await speech.Completion.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
     }
@@ -70,7 +73,7 @@ public sealed class SpeechPlaybackQueue : IAsyncDisposable
             {
                 Log(speech, "synthesis started");
                 var synthesis = Stopwatch.StartNew();
-                var audio = await _ttsClient.SynthesizeAsync(speech.Text).ConfigureAwait(false);
+                var audio = await _ttsClient.SynthesizeAsync(speech.Text, speech.VoiceSettings).ConfigureAwait(false);
                 synthesis.Stop();
                 Log(speech, $"synthesis completed in {synthesis.Elapsed.TotalMilliseconds:F0} ms");
                 var duration = _audioPlayer.GetDuration(audio);
@@ -100,10 +103,11 @@ public sealed class SpeechPlaybackQueue : IAsyncDisposable
     private void Log(QueuedSpeech speech, string message) =>
         _log(speech.UtteranceId is { } id ? $"{message}; id {id}" : message);
 
-    private sealed class QueuedSpeech(string text, Guid? utteranceId)
+    private sealed class QueuedSpeech(string text, Guid? utteranceId, VoiceSettings? voiceSettings)
     {
         public string Text { get; } = text;
         public Guid? UtteranceId { get; } = utteranceId;
+        public VoiceSettings? VoiceSettings { get; } = voiceSettings;
 
         public TaskCompletionSource<SpeechPlaybackTimings> Completion { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);

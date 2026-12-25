@@ -8,7 +8,8 @@ using Microsoft.Extensions.Logging;
 
 namespace MouthSpike;
 
-public sealed record SpeakRequest(Guid Id, DateTimeOffset Timestamp, string Text);
+public sealed record SpeakRequest(Guid Id, DateTimeOffset Timestamp, string Text,
+    string? VoiceCaption = null, string? StyleCaption = null, ulong? Seed = null, bool RandomSeed = false);
 public sealed record SpeakResponse(Guid Id, double SynthesisMs, double PlaybackMs);
 
 public static class MouthApi
@@ -95,7 +96,8 @@ public sealed class MouthApiService
         var now = _clock.GetUtcNow();
         if (request is null || request.Id == Guid.Empty || string.IsNullOrWhiteSpace(request.Text) ||
             request.Text.Length > 4096 || request.Timestamp == default ||
-            now - request.Timestamp > Freshness || request.Timestamp - now > Freshness)
+            now - request.Timestamp > Freshness || request.Timestamp - now > Freshness ||
+            !new VoiceSettings(request.VoiceCaption, request.StyleCaption, request.Seed, request.RandomSeed).IsValid())
         {
             context.Response.StatusCode = StatusCodes.Status400BadRequest;
             return;
@@ -114,7 +116,8 @@ public sealed class MouthApiService
 
         try
         {
-            var timings = await _queue.EnqueueWithTimingsAsync(request.Text, utteranceId: request.Id);
+            var settings = new VoiceSettings(request.VoiceCaption, request.StyleCaption, request.Seed, request.RandomSeed);
+            var timings = await _queue.EnqueueWithTimingsAsync(request.Text, utteranceId: request.Id, voiceSettings: settings);
             if (context.RequestAborted.IsCancellationRequested)
                 return;
             await context.Response.WriteAsJsonAsync(

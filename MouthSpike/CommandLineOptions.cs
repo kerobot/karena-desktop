@@ -63,13 +63,17 @@ public sealed record CommandLineOptions(
         voiceCaption ??= NonEmpty(getEnvironmentVariable("IRODORI_TTS_VOICE_CAPTION"));
         styleCaption ??= NonEmpty(getEnvironmentVariable("IRODORI_TTS_STYLE_CAPTION"));
         seedText ??= NonEmpty(getEnvironmentVariable("IRODORI_TTS_SEED"));
-        ulong? seed = null;
-        if (seedText is not null)
+        ulong? seed = VoiceSettings.DefaultSeed;
+        if (string.Equals(seedText, "random", StringComparison.OrdinalIgnoreCase))
+        {
+            seed = null;
+        }
+        else if (seedText is not null)
         {
             if (!ulong.TryParse(seedText, NumberStyles.None, CultureInfo.InvariantCulture, out var parsed))
             {
                 options = null;
-                error = "Seed must be an unsigned 64-bit integer.";
+                error = "Seed must be an unsigned 64-bit integer or 'random'.";
                 return false;
             }
 
