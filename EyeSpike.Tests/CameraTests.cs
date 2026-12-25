@@ -22,9 +22,9 @@ public class CameraTests
 
     [Theory]
     [InlineData("")]
-    [InlineData("******")]
+    [InlineData("invalid")]
     [InlineData("Basic unit-test-only")]
-    [InlineData("****** ******")]
+    [InlineData("invalid invalid")]
     [InlineData("Bearer")]
     public async Task UnauthorizedNeverTouchesCamera(string authorization)
     {
