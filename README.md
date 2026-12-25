@@ -1,5 +1,36 @@
 # Phase 0: 耳スパイク
 
+## Phase 1: 統合コンソール
+
+`IntegrationConsole` は Windows の既定マイクを 16 kHz モノラルで常時取得し、Silero VAD の無音区切り、Whisper の日本語認識、ウェイクワード「カレナ」判定、応答、口 API 再生までを色分け・時刻付きログで表示します。音声はファイルに保存しません。認識イベントは Bridge 互換 NDJSON として標準出力へ出し、ログは標準エラーへ出します。エコー応答が既定で、`--bridge` で標準入出力上の `BridgeSession` に差し替えられます。橋の SSH 接続・ホスト鍵検証は呼び出し側で設定してください。
+
+### 起動
+
+1. .NET 10 SDK、Vulkan 対応ドライバー、Windows の既定マイクを用意し、`dotnet build IntegrationConsole/IntegrationConsole.csproj -c Release` と `dotnet build MouthSpike/MouthSpike.csproj -c Release` を実行します。
+2. MouthSpike、Irodori-TTS、EyeSpike をそれぞれ起動します。MouthSpike の HTTP API は `dotnet run --project MouthSpike -c Release -- --serve` で起動し、`127.0.0.1:9878` のみで待ち受けます。EyeSpike は既定でカメラ OFF のため、キャプチャ前に画面で ON にします。
+3. シークレット管理から `EAR_SPIKE_API_TOKEN`、`MOUTH_SPIKE_API_TOKEN`、`IRODORI_TTS_TOKEN`、`IRODORI_TTS_MODEL`、`EYE_SPIKE_TOKEN` を環境変数に設定します。モデルのパスは `SILERO_VAD_MODEL` と `WHISPER_MODEL` に設定してください。値をソース、コマンド履歴、ログに残さないでください。
+4. `dotnet run --project IntegrationConsole -c Release` を実行します。マイク使用中は赤い表示が出ます。`Ctrl+Shift+F9` でグローバルミュートを切り替えます。ホットキー登録に失敗した場合は、コンソールにフォーカスして `M` を押します。Ctrl+C で終了します。
+5. 目を単発取得する場合は、別コンソールで `dotnet run --project IntegrationConsole -c Release -- --capture-eye` を実行します。ログには解像度と遅延のみを出し、画像を表示・保存しません。
+
+区間ログには VAD 終了、認識時間、ウェイクワード、橋の往復時間と両端の発話 ID、TTS 合成・再生、発話終了から再生開始までの概算レイテンシが含まれます。サービス仕様、HTTP エラー、NDJSON の詳細は [`docs/phase-1-apis.md`](docs/phase-1-apis.md) を参照してください。橋モードでは標準出力・入力を SSH トランスポートに接続し、診断ログは標準エラーへ分離します。
+
+### テスト（実機不要）
+
+```powershell
+dotnet test IntegrationConsole.Tests -c Release
+dotnet test MouthSpike.Tests -c Release
+dotnet test EyeSpike.Tests -c Release
+dotnet test Bridge.Tests/Bridge.Tests.csproj -c Release
+```
+
+### Windows 11 実機検証
+
+1. EyeSpike、MouthSpike、Irodori-TTS を起動し、MouthSpike の `127.0.0.1:9878` と EyeSpike の `127.0.0.1:9877` 以外に待ち受けていないことを `Get-NetTCPConnection -State Listen` で確認します。Irodori-TTS も `127.0.0.1` にだけ公開します。
+2. EyeSpike の画面でカメラを ON にし、環境変数とモデルパスを設定して統合コンソールを起動します。マイク使用中表示と `Ctrl+Shift+F9` によるミュート／解除を確認します。
+3. 「カレナ、こんにちは」と話し、VAD 区切り、認識テキスト・時間、ウェイクワード判定、応答、合成・再生、発話終了から再生開始までのレイテンシが時系列で表示されることを確認します。再生中に話し、発話中ガードによる認識破棄ログも確認します。発話 ID は認識・応答・再生ログ間で対応します。
+4. 別コンソールで `dotnet run --project IntegrationConsole -c Release -- --capture-eye` を実行し、解像度と取得時間・往復時間が表示され、画像が保存・表示・ログ出力されないことを確認します。OFF 状態では EyeSpike が `409` を返すことを確認します。
+5. MouthSpike を一度停止しても耳のマイク入力・認識が継続し、再起動後に応答が再開することを確認します。最後にログと出力を点検し、トークン、画像、音声サンプルが含まれないことを確認します。
+
 16 kHz WAV を Silero VAD v5 で発話に分け、Whisper.net の Vulkan ランタイムで日本語認識するオフラインの検証用 CLI です。マイクやサービスは起動せず、音声を保存・送信しません。モデルと入力音声は各自で用意してください。
 
 ## 準備（Windows 11 x64）

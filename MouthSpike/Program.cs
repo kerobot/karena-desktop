@@ -1,5 +1,34 @@
 using MouthSpike;
 
+if (args is ["--serve"])
+{
+    var apiToken = Environment.GetEnvironmentVariable("MOUTH_SPIKE_API_TOKEN");
+    var ttsToken = Environment.GetEnvironmentVariable("IRODORI_TTS_TOKEN");
+    var serveModel = Environment.GetEnvironmentVariable("IRODORI_TTS_MODEL");
+    if (string.IsNullOrWhiteSpace(apiToken) || string.IsNullOrWhiteSpace(ttsToken) ||
+        string.IsNullOrWhiteSpace(serveModel))
+    {
+        Console.Error.WriteLine("Set MOUTH_SPIKE_API_TOKEN, IRODORI_TTS_TOKEN, and IRODORI_TTS_MODEL.");
+        return 2;
+    }
+
+    var serveEndpoint = Environment.GetEnvironmentVariable("IRODORI_TTS_URL") ?? "http://127.0.0.1:9880/";
+    using var serveHttpClient = new HttpClient();
+    using var serveGuard = new SpeechActivityGuard(message =>
+        Console.Error.WriteLine($"{DateTimeOffset.Now:HH:mm:ss.fff zzz} [mouth] {message}"));
+    var serveTtsClient = new IrodoriTtsClient(serveHttpClient, new Uri(serveEndpoint), ttsToken, serveModel,
+        Environment.GetEnvironmentVariable("IRODORI_TTS_VOICE") ?? "default",
+        Environment.GetEnvironmentVariable("IRODORI_TTS_VOICE_CAPTION"),
+        Environment.GetEnvironmentVariable("IRODORI_TTS_STYLE_CAPTION"),
+        ulong.TryParse(Environment.GetEnvironmentVariable("IRODORI_TTS_SEED"), out var seed) ? seed : null);
+    await using var serveQueue = new SpeechPlaybackQueue(serveTtsClient, new NAudioWavePlayer(), serveGuard,
+        log: message => Console.Error.WriteLine($"{DateTimeOffset.Now:HH:mm:ss.fff zzz} [mouth] {message}"));
+    await using var app = MouthApi.Create(serveQueue, serveGuard, apiToken);
+    Console.Error.WriteLine("Mouth API listening on 127.0.0.1:9878.");
+    await app.RunAsync();
+    return 0;
+}
+
 if (!CommandLineOptions.TryParse(args, Environment.GetEnvironmentVariable, out var options, out var error))
 {
     Console.Error.WriteLine(error);
