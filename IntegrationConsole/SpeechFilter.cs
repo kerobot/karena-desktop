@@ -32,7 +32,7 @@ public sealed record SpeechFilterOptions(
              !float.IsFinite(vadValue) || vadValue is < 0 or > 1))
             throw new ArgumentException("EAR_VAD_THRESHOLD must be a number between 0 and 1.");
         return new SpeechFilterOptions(
-            minimum is null ? 750 : int.Parse(minimum, CultureInfo.InvariantCulture),
+            minimum is null ? 450 : int.Parse(minimum, CultureInfo.InvariantCulture),
             threshold is null ? 0.35f : float.Parse(threshold, CultureInfo.InvariantCulture),
             vadThreshold is null ? 0.65f : float.Parse(vadThreshold, CultureInfo.InvariantCulture),
             wakeOnlyMinimum is null ? 900 : int.Parse(wakeOnlyMinimum, CultureInfo.InvariantCulture));

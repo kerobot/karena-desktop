@@ -123,7 +123,7 @@ public sealed class SpeechFilterTests
     public void Options_DefaultAndValidateEnvironment()
     {
         var defaults = SpeechFilterOptions.FromEnvironment(_ => null);
-        Assert.Equal(750, defaults.MinimumSpeechMs);
+        Assert.Equal(450, defaults.MinimumSpeechMs);
         Assert.Equal(0.35f, defaults.NoSpeechThreshold);
         Assert.Equal(0.65f, defaults.VadThreshold);
         Assert.Equal(900, defaults.MinimumWakeOnlySpeechMs);

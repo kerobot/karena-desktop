@@ -36,7 +36,7 @@
 | --- | --- | --- | --- |
 | `MOUTH_GUARD_TAIL_MS` | MouthSpike | `1500` | 0～60000 ミリ秒。実際の再生終了後もガードを維持する時間。 |
 | `EAR_VAD_THRESHOLD` | IntegrationConsole | `0.65` | 0～1。Silero の発話確率がこの値以上のフレームを発話として扱う。小数点は `.`。 |
-| `EAR_MIN_SPEECH_MS` | IntegrationConsole | `750` | 0～60000 ミリ秒。通常区間のVAD有声フレーム合計の最小値（パディングと無音を除く）。 |
+| `EAR_MIN_SPEECH_MS` | IntegrationConsole | `450` | 0～60000 ミリ秒。通常区間のVAD有声フレーム合計の最小値（パディングと無音を除く）。誤検出の抑制は主にno-speech判定と再生ガードが担います。 |
 | `EAR_MIN_WAKE_ONLY_SPEECH_MS` | IntegrationConsole | `900` | 0～60000 ミリ秒。「カレナ」だけの認識に要求する有声時間。短い残響・誤認識で起動しにくくする。 |
 | `EAR_NO_SPEECH_THRESHOLD` | IntegrationConsole | `0.35` | 0～1。Whisper の no-speech 確率がこの値以上なら区間を破棄。小数点は `.`。 |
 
