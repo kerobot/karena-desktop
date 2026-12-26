@@ -16,7 +16,7 @@ public interface ITextToSpeechClient
     {
         var selected = settings ?? new VoiceSettings();
         var seed = selected.RandomSeed ? VoiceSettings.CreateRandomSeed() :
-            selected.Seed ?? VoiceSettings.CreateRandomSeed();
+            selected.Seed ?? VoiceSettings.DefaultSeed;
         var resolved = new VoiceSettings(
             selected.VoiceCaption ?? VoiceSettings.DefaultVoiceCaption,
             selected.StyleCaption ?? VoiceSettings.DefaultStyleCaption,
@@ -41,7 +41,7 @@ public sealed class IrodoriTtsClient : ITextToSpeechClient
 
     public IrodoriTtsClient(
         HttpClient httpClient, Uri baseAddress, string token, string model, string voice = "default",
-        string? voiceCaption = null, string? styleCaption = null, ulong? seed = null,
+        string? voiceCaption = null, string? styleCaption = null, ulong? seed = VoiceSettings.DefaultSeed,
         Action<string>? log = null)
     {
         ArgumentNullException.ThrowIfNull(httpClient);

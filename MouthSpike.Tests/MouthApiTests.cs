@@ -116,6 +116,29 @@ public sealed class MouthApiTests
     }
 
     [Fact]
+    public async Task Speak_RandomSeedOverrideReportsTheSeedSentToIrodori()
+    {
+        using var guard = new SpeechActivityGuard(_ => { });
+        using var handler = new RecordingHandler();
+        using var http = new HttpClient(handler);
+        var tts = new IrodoriTtsClient(http, new Uri("http://127.0.0.1:9880"),
+            "test-token", "test-model");
+        await using var queue = new SpeechPlaybackQueue(tts, new FakeAudioPlayer(), guard);
+        var service = new MouthApiService(queue, guard, Token);
+        var context = NewContext(new SpeakRequest(Guid.NewGuid(), DateTimeOffset.UtcNow, "こんにちは",
+            RandomSeed: true));
+
+        await service.HandleSpeakAsync(context);
+
+        context.Response.Body.Position = 0;
+        var response = await JsonSerializer.DeserializeAsync<SpeakResponse>(
+            context.Response.Body, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        using var payload = JsonDocument.Parse(handler.Body!);
+        Assert.Equal(payload.RootElement.GetProperty("seed").GetUInt64(), response!.Seed);
+        Assert.NotEqual(VoiceSettings.DefaultSeed, response.Seed);
+    }
+
+    [Fact]
     public async Task Speak_RejectsConflictingRandomAndFixedSeed()
     {
         using var guard = new SpeechActivityGuard(_ => { });

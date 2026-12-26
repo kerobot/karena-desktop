@@ -8,7 +8,7 @@ namespace MouthSpike.Tests;
 public sealed class IrodoriTtsClientTests
 {
     [Fact]
-    public async Task SynthesizeAsync_UsesBearerAuthenticationAndRandomVoiceDiscoveryDefaults()
+    public async Task SynthesizeAsync_UsesBearerAuthenticationAndFixedVoiceDefaults()
     {
         using var handler = new RecordingHandler();
         using var httpClient = new HttpClient(handler);
@@ -31,25 +31,26 @@ public sealed class IrodoriTtsClientTests
         Assert.Equal("hello", request.RootElement.GetProperty("input").GetString());
         Assert.Equal("test-voice", request.RootElement.GetProperty("voice").GetString());
         Assert.Equal("wav", request.RootElement.GetProperty("response_format").GetString());
-        Assert.Equal("10代後半から20代前半の女性の声。元気で明るく、少し高めだが高すぎない。柔らかく澄んだ音色で、ほのかな色っぽさがある。",
+        Assert.Equal(VoiceSettings.DefaultVoiceCaption,
             request.RootElement.GetProperty("voice_caption").GetString());
         Assert.Equal(VoiceSettings.DefaultStyleCaption, request.RootElement.GetProperty("style_caption").GetString());
         var wireSeed = request.RootElement.GetProperty("seed").GetUInt64();
+        Assert.Equal(VoiceSettings.DefaultSeed, wireSeed);
         Assert.Equal(wireSeed, synthesis.VoiceSettings.Seed);
         Assert.Equal(VoiceSettings.DefaultVoiceCaption, synthesis.VoiceSettings.VoiceCaption);
         Assert.Equal(VoiceSettings.DefaultStyleCaption, synthesis.VoiceSettings.StyleCaption);
     }
 
     [Fact]
-    public async Task SynthesizeAsync_GeneratesANewSeedForEachSynthesis()
+    public async Task SynthesizeAsync_RandomModeGeneratesANewSeedForEachSynthesis()
     {
         using var handler = new RecordingHandler();
         using var httpClient = new HttpClient(handler);
         var client = new IrodoriTtsClient(httpClient, new Uri("http://127.0.0.1:9880"),
-            "test-token", "test-model");
+            "test-token", "test-model", seed: null);
 
-        var first = await client.SynthesizeWithVoiceAsync("first");
-        var second = await client.SynthesizeWithVoiceAsync("second");
+        var first = await client.SynthesizeWithVoiceAsync("first", new VoiceSettings(RandomSeed: true));
+        var second = await client.SynthesizeWithVoiceAsync("second", new VoiceSettings(RandomSeed: true));
 
         Assert.NotEqual(first.VoiceSettings.Seed, second.VoiceSettings.Seed);
     }

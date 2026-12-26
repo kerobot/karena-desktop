@@ -63,7 +63,7 @@ public sealed record CommandLineOptions(
         voiceCaption ??= NonEmpty(getEnvironmentVariable("IRODORI_TTS_VOICE_CAPTION"));
         styleCaption ??= NonEmpty(getEnvironmentVariable("IRODORI_TTS_STYLE_CAPTION"));
         seedText ??= NonEmpty(getEnvironmentVariable("IRODORI_TTS_SEED"));
-        ulong? seed = null;
+        ulong? seed = VoiceSettings.DefaultSeed;
         if (string.Equals(seedText, "random", StringComparison.OrdinalIgnoreCase))
         {
             seed = null;
