@@ -19,7 +19,7 @@ internal sealed class EarListener(
     TimeSpan conversationDuration,
     bool bridgeMode)
 {
-    private const string InitialPrompt = "カレナ、カレナさん、カレナちゃん。";
+    private const string InitialPrompt = "カレナ、カレナさん、カレナちゃん、けろ、けろくん、けろちゃん。";
     private readonly UtteranceDeduplicator _deduplicator = new();
     private volatile bool _muted;
     private int _muteGeneration;
