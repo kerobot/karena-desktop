@@ -93,7 +93,7 @@ public sealed class SpeechPlaybackQueue : IAsyncDisposable
                 Log(speech, $"playback completed in {playback.Elapsed.TotalMilliseconds:F0} ms");
                 speech.Completion.TrySetResult(new SpeechPlaybackTimings(
                     synthesis.Elapsed.TotalMilliseconds, playback.Elapsed.TotalMilliseconds,
-                    synthesisResult.VoiceSettings.Seed ?? VoiceSettings.DefaultSeed,
+                    synthesisResult.VoiceSettings.Seed ?? VoiceSettings.CreateRandomSeed(),
                     synthesisResult.VoiceSettings.VoiceCaption ?? VoiceSettings.DefaultVoiceCaption,
                     synthesisResult.VoiceSettings.StyleCaption ?? VoiceSettings.DefaultStyleCaption));
             }

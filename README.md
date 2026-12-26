@@ -20,11 +20,11 @@
 
 「カレナ」で会話モードが始まり、以後はウェイクワードなしでも応答します。口の再生が正常終了するたびに期限をリセットし、期限切れ後は再びウェイクワードが必要です。開始・終了と残り時間はログで確認できます。`CONVERSATION_TIMEOUT_SECONDS`（IntegrationConsole の環境変数、整数1～86400、既定30秒）で変更できます。再生ガードや無音フィルターは会話モード中も有効です。
 
-声の既定値は seed `60`、voice-caption「女の子の声。元気で明るく、少し高めだが高すぎない。柔らかく澄んだ音色で、ほのかな色っぽさがある。」、style-caption「明るく元気に、親しみを込めて話す。好きな人と話すときは少し甘く、照れたような柔らかさが混じる。」です。`MouthSpike --serve` にも適用されます。
+既定は**声探しモード**です。合成ごとに新しいランダムseedを使い、voice-caption「10代後半から20代前半の女性の声。元気で明るく、少し高めだが高すぎない。柔らかく澄んだ音色で、ほのかな色っぽさがある。」、style-caption「明るく元気に、親しみを込めて話す。好きな人と話すときは少し甘く、照れたような柔らかさが混じる。」を使います。これは `MouthSpike --serve` を含む既定条件です。
 
-各項目の優先順位は **口 API の `/speak` リクエスト > MouthSpike の環境変数 > 上記の既定値**です。CLI モードでは **CLI オプション > 環境変数 > 既定値**です。環境変数は `IRODORI_TTS_VOICE_CAPTION`、`IRODORI_TTS_STYLE_CAPTION`、`IRODORI_TTS_SEED` を MouthSpike のプロセスに設定します。seed には 0～18446744073709551615 の整数、または合成ごとに生成する `random` を指定します。API は `voiceCaption`、`styleCaption`、整数の `seed` または `randomSeed: true` を受け付けます。`randomSeed: true` と `seed` の同時指定はエラーです。
+各項目の優先順位は **口 API の `/speak` リクエスト > MouthSpike の環境変数 > 上記の既定値**です。CLI モードでは **CLI オプション > 環境変数 > 既定値**です。環境変数は `IRODORI_TTS_VOICE_CAPTION`、`IRODORI_TTS_STYLE_CAPTION`、`IRODORI_TTS_SEED` を MouthSpike のプロセスに設定します。seed を整数で指定すると固定され、未指定または `random` なら合成ごとに新しく生成します。API は `voiceCaption`、`styleCaption`、整数の `seed` または `randomSeed: true` を受け付けます。`randomSeed: true` と `seed` の同時指定はエラーです。
 
-合成ごとに実際に送った caption と seed を口のログに出します。気に入った声の seed を記録し、後から整数で指定してください。同じ seed でも文章・モデル・サーバー環境が異なると完全に同じ音声になるとは限りません。caption はログに表示されるため、秘密情報を含めないでください。
+合成ごとに実際に送った caption と seed を口のログに出します。気に入った声のseedを記録し、`IRODORI_TTS_SEED`、CLIの `--seed`、またはAPIの `seed` に整数で指定して固定します。同じseedでも文章・モデル・サーバー環境が異なると完全に同じ音声になるとは限りません。captionはログに表示されるため、秘密情報を含めないでください。
 
 統合コンソールの `[mouth]` 再生ログにも、口APIが返す実際の seed と caption をJSONで表示します。日本語captionはログ上では `\uXXXX` にエスケープされますが、JSONとして読み取ると元の文字列に戻ります。
 
@@ -90,7 +90,7 @@ dotnet run --project EarSpike C:\temp\test1.wav C:\temp\silero_vad.onnx C:\temp\
 
 `MouthSpike` は外部の Irodori-TTS サーバーに OpenAI 互換の `/v1/audio/speech` リクエストを送り、WAV 応答を NAudio で再生する CLI です。テキストは FIFO キューで処理され、1つの発話が再生されるまで次の合成・再生を開始しません。発話中ガードの期限は音声の長さと猶予時間を加算し、開始・延長・終了をログに出します。合成クライアントと再生器はインターフェースで差し替えられるため、テストはサーバーや音声デバイスなしで実行できます。
 
-確認した [Irodori-Rust の実装](https://github.com/HELPMEEADICE/Irodori-Rust/blob/9370067e990805fe9af3a9067979022bc5b71a3f/src/server.rs#L491-L568) では、OpenAI 互換 API も `voice_caption`、`style_caption`、`seed` を合成処理に渡すため、既存の API を維持しています。これらは Irodori-Rust の拡張であり、他の OpenAI 互換サーバーや異なるバージョンでは対応しているとは限りません。
+声の指定が実際に効くか確認するため、READMEで固定している[Irodori-Rustの実装](https://github.com/HELPMEEADICE/Irodori-Rust/tree/9370067e990805fe9af3a9067979022bc5b71a3f)を確認しました。[`src/server.rs`](https://github.com/HELPMEEADICE/Irodori-Rust/blob/9370067e990805fe9af3a9067979022bc5b71a3f/src/server.rs) は `/v1/audio/speech` の `input` を `text` に変換してから `seed`・`voice_caption`・`style_caption` を合成リクエストへ渡し、[`src/engine.rs`](https://github.com/HELPMEEADICE/Irodori-Rust/blob/9370067e990805fe9af3a9067979022bc5b71a3f/src/engine.rs) はseedを乱数生成に使い、captionをVoice/Style条件として符号化します。この確認済みバージョンでは現行経路で値が使われるため、ネイティブAPIへの切替は不要と判断しました。別サーバーや別バージョンでは互換API拡張に対応しているとは限らないため、要求とログのseed/captionを照合してください。
 
 ### テスト
 

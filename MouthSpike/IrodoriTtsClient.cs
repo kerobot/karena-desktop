@@ -12,15 +12,17 @@ public interface ITextToSpeechClient
         SynthesizeAsync(text, cancellationToken);
 
     async Task<SynthesizedSpeech> SynthesizeWithVoiceAsync(
-        string text, VoiceSettings? settings, CancellationToken cancellationToken = default)
+        string text, VoiceSettings? settings = null, CancellationToken cancellationToken = default)
     {
         var selected = settings ?? new VoiceSettings();
-        var seed = selected.RandomSeed ? VoiceSettings.CreateRandomSeed() : selected.Seed ?? VoiceSettings.DefaultSeed;
-        var audio = await SynthesizeAsync(text, settings, cancellationToken).ConfigureAwait(false);
-        return new SynthesizedSpeech(audio, new VoiceSettings(
+        var seed = selected.RandomSeed ? VoiceSettings.CreateRandomSeed() :
+            selected.Seed ?? VoiceSettings.CreateRandomSeed();
+        var resolved = new VoiceSettings(
             selected.VoiceCaption ?? VoiceSettings.DefaultVoiceCaption,
             selected.StyleCaption ?? VoiceSettings.DefaultStyleCaption,
-            seed));
+            seed);
+        var audio = await SynthesizeAsync(text, resolved, cancellationToken).ConfigureAwait(false);
+        return new SynthesizedSpeech(audio, resolved);
     }
 }
 
@@ -39,7 +41,7 @@ public sealed class IrodoriTtsClient : ITextToSpeechClient
 
     public IrodoriTtsClient(
         HttpClient httpClient, Uri baseAddress, string token, string model, string voice = "default",
-        string? voiceCaption = null, string? styleCaption = null, ulong? seed = VoiceSettings.DefaultSeed,
+        string? voiceCaption = null, string? styleCaption = null, ulong? seed = null,
         Action<string>? log = null)
     {
         ArgumentNullException.ThrowIfNull(httpClient);
@@ -76,7 +78,7 @@ public sealed class IrodoriTtsClient : ITextToSpeechClient
         => (await SynthesizeWithVoiceAsync(text, settings, cancellationToken).ConfigureAwait(false)).Audio;
 
     public async Task<SynthesizedSpeech> SynthesizeWithVoiceAsync(
-        string text, VoiceSettings? settings, CancellationToken cancellationToken = default)
+        string text, VoiceSettings? settings = null, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(text);
         if (settings is not null && !settings.IsValid())

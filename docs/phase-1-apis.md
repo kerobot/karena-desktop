@@ -33,13 +33,13 @@ Returns `200 application/json` with `Cache-Control: no-store`:
 Authenticated JSON request, maximum 16 KiB:
 
 ```json
-{"id":"4a3265f1-bfab-4d15-9c84-ed9f91e829ac","timestamp":"2026-01-01T00:00:00Z","text":"こんにちは","voiceCaption":"女の子の声。","styleCaption":"明るく話す。","seed":60}
+{"id":"4a3265f1-bfab-4d15-9c84-ed9f91e829ac","timestamp":"2026-01-01T00:00:00Z","text":"こんにちは","voiceCaption":"10代後半から20代前半の女性の声。元気で明るく、少し高め。","styleCaption":"明るく話す。","randomSeed":true}
 ```
 
-The body must contain a non-empty UUID, text of at most 4096 characters, and a timestamp within 60 seconds of server time. Optional `voiceCaption` and `styleCaption` must be nonempty and at most 4096 characters each. Optional `seed` is an unsigned 64-bit integer; `randomSeed: true` requests a newly generated seed and cannot be combined with `seed`. Per-request values override `IRODORI_TTS_VOICE_CAPTION`, `IRODORI_TTS_STYLE_CAPTION`, and `IRODORI_TTS_SEED`; the environment overrides the defaults (the captions listed in the README and seed 60). Set `IRODORI_TTS_SEED=random` for a new seed on every synthesis. The service logs the actual captions and seed passed to Irodori for every synthesis; do not include secrets in captions. The same ID is accepted at most once during that freshness window. The response waits for queued synthesis and playback to complete:
+The body must contain a non-empty UUID, text of at most 4096 characters, and a timestamp within 60 seconds of server time. Optional `voiceCaption` and `styleCaption` must be nonempty and at most 4096 characters each. Optional `seed` is an unsigned 64-bit integer; `randomSeed: true` requests a newly generated seed and cannot be combined with `seed`. If neither field is set, the default voice-discovery mode generates a new seed for each synthesis. Per-request values override `IRODORI_TTS_VOICE_CAPTION`, `IRODORI_TTS_STYLE_CAPTION`, and `IRODORI_TTS_SEED`; the environment overrides the default captions and random seed mode. Set `IRODORI_TTS_SEED` to an integer for a fixed seed or `random` for a fresh seed on every synthesis. The service logs the actual captions and seed passed to Irodori for every synthesis; do not include secrets in captions. The same ID is accepted at most once during that freshness window. The response waits for queued synthesis and playback to complete:
 
 ```json
-{"id":"4a3265f1-bfab-4d15-9c84-ed9f91e829ac","synthesisMs":420.5,"playbackMs":860.1,"seed":60,"voiceCaption":"女の子の声。","styleCaption":"明るく話す。"}
+{"id":"4a3265f1-bfab-4d15-9c84-ed9f91e829ac","synthesisMs":420.5,"playbackMs":860.1,"seed":18345921750912345678,"voiceCaption":"10代後半から20代前半の女性の声。元気で明るく、少し高め。","styleCaption":"明るく話す。"}
 ```
 
 The response contains the **resolved values actually used for synthesis** (including configured defaults and generated random seeds). The console displays these values as Unicode-escaped JSON in its `[mouth]` log line so captions remain legible even when a console decodes output using a legacy code page.

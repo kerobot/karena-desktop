@@ -8,7 +8,7 @@ namespace MouthSpike.Tests;
 public sealed class IrodoriTtsClientTests
 {
     [Fact]
-    public async Task SynthesizeAsync_UsesBearerAuthenticationAndOpenAiSpeechRequest()
+    public async Task SynthesizeAsync_UsesBearerAuthenticationAndRandomVoiceDiscoveryDefaults()
     {
         using var handler = new RecordingHandler();
         using var httpClient = new HttpClient(handler);
@@ -19,9 +19,9 @@ public sealed class IrodoriTtsClientTests
             "test-model",
             "test-voice");
 
-        var audio = await client.SynthesizeAsync("hello");
+        var synthesis = await client.SynthesizeWithVoiceAsync("hello");
 
-        Assert.Equal(new byte[] { 1, 2, 3 }, audio);
+        Assert.Equal(new byte[] { 1, 2, 3 }, synthesis.Audio);
         Assert.Equal(HttpMethod.Post, handler.Method);
         Assert.Equal("/v1/audio/speech", handler.Path);
         Assert.Equal("Bearer", handler.AuthorizationScheme);
@@ -31,9 +31,27 @@ public sealed class IrodoriTtsClientTests
         Assert.Equal("hello", request.RootElement.GetProperty("input").GetString());
         Assert.Equal("test-voice", request.RootElement.GetProperty("voice").GetString());
         Assert.Equal("wav", request.RootElement.GetProperty("response_format").GetString());
-        Assert.Equal(VoiceSettings.DefaultVoiceCaption, request.RootElement.GetProperty("voice_caption").GetString());
+        Assert.Equal("10代後半から20代前半の女性の声。元気で明るく、少し高めだが高すぎない。柔らかく澄んだ音色で、ほのかな色っぽさがある。",
+            request.RootElement.GetProperty("voice_caption").GetString());
         Assert.Equal(VoiceSettings.DefaultStyleCaption, request.RootElement.GetProperty("style_caption").GetString());
-        Assert.Equal(60UL, request.RootElement.GetProperty("seed").GetUInt64());
+        var wireSeed = request.RootElement.GetProperty("seed").GetUInt64();
+        Assert.Equal(wireSeed, synthesis.VoiceSettings.Seed);
+        Assert.Equal(VoiceSettings.DefaultVoiceCaption, synthesis.VoiceSettings.VoiceCaption);
+        Assert.Equal(VoiceSettings.DefaultStyleCaption, synthesis.VoiceSettings.StyleCaption);
+    }
+
+    [Fact]
+    public async Task SynthesizeAsync_GeneratesANewSeedForEachSynthesis()
+    {
+        using var handler = new RecordingHandler();
+        using var httpClient = new HttpClient(handler);
+        var client = new IrodoriTtsClient(httpClient, new Uri("http://127.0.0.1:9880"),
+            "test-token", "test-model");
+
+        var first = await client.SynthesizeWithVoiceAsync("first");
+        var second = await client.SynthesizeWithVoiceAsync("second");
+
+        Assert.NotEqual(first.VoiceSettings.Seed, second.VoiceSettings.Seed);
     }
 
     [Fact]

@@ -28,7 +28,8 @@ public sealed class MouthApiTests
     public async Task Speak_QueuesFreshUtteranceAndRejectsDuplicateId()
     {
         using var guard = new SpeechActivityGuard(_ => { });
-        await using var queue = CreateQueue(guard);
+        var tts = new FakeTtsClient();
+        await using var queue = new SpeechPlaybackQueue(tts, new FakeAudioPlayer(), guard);
         var service = new MouthApiService(queue, guard, Token);
         var request = new SpeakRequest(Guid.NewGuid(), DateTimeOffset.UtcNow, "こんにちは");
         var first = NewContext(request);
@@ -40,6 +41,9 @@ public sealed class MouthApiTests
         var result = await JsonSerializer.DeserializeAsync<SpeakResponse>(
             first.Response.Body, new JsonSerializerOptions(JsonSerializerDefaults.Web));
         Assert.Equal(request.Id, result!.Id);
+        Assert.Equal(tts.Settings!.Seed, result.Seed);
+        Assert.Equal(VoiceSettings.DefaultVoiceCaption, result.VoiceCaption);
+        Assert.Equal(VoiceSettings.DefaultStyleCaption, result.StyleCaption);
         Assert.True(guard.IsSpeaking);
 
         var duplicate = NewContext(request);
