@@ -8,6 +8,78 @@ namespace MouthSpike.Tests;
 public sealed class IrodoriTtsClientTests
 {
     [Fact]
+    public async Task SynthesizeAsync_FixedModeUsesReferenceWithoutVoiceCaption()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            using var handler = new RecordingHandler();
+            using var http = new HttpClient(handler);
+            var logs = new List<string>();
+            var client = new IrodoriTtsClient(http, new Uri("http://127.0.0.1:9880"),
+                "test-token", null, log: logs.Add, referenceAudio: path);
+
+            var result = await client.SynthesizeWithVoiceAsync("別の文章", new VoiceSettings(Seed: 42));
+
+            using var request = JsonDocument.Parse(handler.Body!);
+            Assert.Equal(path, request.RootElement.GetProperty("reference_audio").GetString());
+            Assert.False(request.RootElement.TryGetProperty("voice_caption", out _));
+            Assert.Equal(VoiceSettings.DefaultStyleCaption, request.RootElement.GetProperty("style_caption").GetString());
+            Assert.Equal(42UL, request.RootElement.GetProperty("seed").GetUInt64());
+            Assert.Equal("", result.VoiceSettings.VoiceCaption);
+            using var logged = JsonDocument.Parse(Assert.Single(logs)["synthesis voice ".Length..]);
+            Assert.True(logged.RootElement.GetProperty("referenceAudio").GetBoolean());
+            Assert.DoesNotContain(path, logs[0]);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public async Task SynthesizeAsync_RandomModeDoesNotUseReferenceEvenWhenMissing()
+    {
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".wav");
+        using var handler = new RecordingHandler();
+        using var http = new HttpClient(handler);
+        var client = new IrodoriTtsClient(http, new Uri("http://127.0.0.1:9880"),
+            "test-token", null, referenceAudio: path);
+
+        await client.SynthesizeWithVoiceAsync("声探し", new VoiceSettings(RandomSeed: true));
+
+        using var request = JsonDocument.Parse(handler.Body!);
+        Assert.False(request.RootElement.TryGetProperty("reference_audio", out _));
+        Assert.Equal(VoiceSettings.DefaultVoiceCaption, request.RootElement.GetProperty("voice_caption").GetString());
+    }
+
+    [Fact]
+    public async Task SynthesizeAsync_MissingReferenceFailsRatherThanFallingBack()
+    {
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".wav");
+        using var handler = new RecordingHandler();
+        using var http = new HttpClient(handler);
+        var client = new IrodoriTtsClient(http, new Uri("http://127.0.0.1:9880"),
+            "test-token", null, referenceAudio: path);
+
+        await Assert.ThrowsAsync<FileNotFoundException>(() => client.SynthesizeWithVoiceAsync("hello"));
+        Assert.Null(handler.Body);
+    }
+
+    [Fact]
+    public async Task SynthesizeAsync_ReferenceRequiresNativeApi()
+    {
+        using var handler = new RecordingHandler();
+        using var http = new HttpClient(handler);
+        var client = new IrodoriTtsClient(http, new Uri("http://127.0.0.1:9880"),
+            "test-token", "model", apiMode: IrodoriTtsApiMode.OpenAiCompatible,
+            referenceAudio: Path.Combine(Path.GetTempPath(), "reference.wav"));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => client.SynthesizeWithVoiceAsync("hello"));
+        Assert.Null(handler.Body);
+    }
+
+    [Fact]
     public async Task SynthesizeAsync_UsesBearerAuthenticationAndFixedVoiceDefaults()
     {
         using var handler = new RecordingHandler();
