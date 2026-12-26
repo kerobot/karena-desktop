@@ -65,16 +65,20 @@ public sealed class IrodoriTtsClientTests
             "test-token", "test-model", voiceCaption: "環境声", styleCaption: "環境話し方",
             seed: 2, log: logs.Add);
 
-        await client.SynthesizeAsync("hello", new VoiceSettings("指定声", "指定話し方", 42));
+        await client.SynthesizeAsync("hello", new VoiceSettings("指定声😀", "指定話し方", 42));
 
         using var request = JsonDocument.Parse(handler.Body!);
-        Assert.Equal("指定声", request.RootElement.GetProperty("voice_caption").GetString());
+        Assert.Equal("指定声😀", request.RootElement.GetProperty("voice_caption").GetString());
         Assert.Equal("指定話し方", request.RootElement.GetProperty("style_caption").GetString());
         Assert.Equal(42UL, request.RootElement.GetProperty("seed").GetUInt64());
         var line = Assert.Single(logs);
-        Assert.Contains("指定声", line);
-        Assert.Contains("指定話し方", line);
-        Assert.Contains("42", line);
+        Assert.All(line, character => Assert.InRange(character, '\0', '\x7f'));
+        Assert.Contains(@"\u6307\u5B9A\u58F0\uD83D\uDE00", line);
+        Assert.Contains(@"\u6307\u5B9A\u8A71\u3057\u65B9", line);
+        using var logged = JsonDocument.Parse(line["synthesis voice ".Length..]);
+        Assert.Equal(request.RootElement.GetProperty("voice_caption").GetString(), logged.RootElement.GetProperty("voiceCaption").GetString());
+        Assert.Equal(request.RootElement.GetProperty("style_caption").GetString(), logged.RootElement.GetProperty("styleCaption").GetString());
+        Assert.Equal(42UL, logged.RootElement.GetProperty("seed").GetUInt64());
         Assert.DoesNotContain("test-token", line);
     }
 

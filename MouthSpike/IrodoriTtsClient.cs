@@ -2,8 +2,6 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using System.Text.Encodings.Web;
-using System.Text.Unicode;
 
 namespace MouthSpike;
 
@@ -16,10 +14,6 @@ public interface ITextToSpeechClient
 
 public sealed class IrodoriTtsClient : ITextToSpeechClient
 {
-    private static readonly JsonSerializerOptions LogOptions = new()
-    {
-        Encoder = JavaScriptEncoder.Create(UnicodeRanges.All)
-    };
     private readonly HttpClient _httpClient;
     private readonly Uri _speechEndpoint;
     private readonly string _model;
@@ -78,7 +72,7 @@ public sealed class IrodoriTtsClient : ITextToSpeechClient
             Random.Shared.NextBytes(bytes);
             seed = BitConverter.ToUInt64(bytes);
         }
-        _log($"synthesis voice {JsonSerializer.Serialize(new { seed, voiceCaption, styleCaption }, LogOptions)}");
+        _log($"synthesis voice {JsonSerializer.Serialize(new { seed, voiceCaption, styleCaption })}");
 
         using var request = new HttpRequestMessage(HttpMethod.Post, _speechEndpoint)
         {

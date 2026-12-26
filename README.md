@@ -4,7 +4,7 @@
 
 `IntegrationConsole` は Windows の既定マイクを 16 kHz モノラルで常時取得し、Silero VAD の無音区切り、Whisper の日本語認識、ウェイクワード「カレナ」判定、応答、口 API 再生までを色分け・時刻付きログで表示します。音声はファイルに保存しません。認識イベントは Bridge 互換 NDJSON として標準出力へ出し、ログは標準エラーへ出します。エコー応答が既定で、`--bridge` で標準入出力上の `BridgeSession` に差し替えられます。橋の SSH 接続・ホスト鍵検証は呼び出し側で設定してください。
 
-各コンソールアプリは入出力を BOM なし UTF-8 に設定します。PowerShell 側で日本語ログが文字化けする場合は、起動前に `[Console]::OutputEncoding = [Text.Encoding]::UTF8` を実行してください。橋モードの NDJSON は UTF-8 バイト列で標準出力へ書き、診断ログは標準エラーへ分離します。
+各コンソールアプリは入出力を BOM なし UTF-8 に設定します。合成時の caption などログ中の JSON は、文字化けを避けるため日本語を `\uXXXX` にエスケープして表示します（JSON として読み取れば元に戻せます）。認識テキストなど JSON 以外のログは対象外です。PowerShell 側でそれらが文字化けする場合は、起動前に `[Console]::OutputEncoding = [Text.Encoding]::UTF8` を実行してください。橋モードの NDJSON は UTF-8 バイト列で標準出力へ書き、診断ログは標準エラーへ分離します。
 
 ### 起動
 
