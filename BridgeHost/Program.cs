@@ -51,7 +51,7 @@ try
         if (!hook.Start())
             throw new InvalidOperationException("Muse bridge hook could not be started.");
 
-        var discardErrors = DiscardStandardErrorAsync(hook.StandardError.BaseStream);
+        var discardErrors = DiscardStandardErrorAsync(hook.StandardError.BaseStream, hookCancellation);
         try
         {
             await hook.StandardInput.WriteLineAsync(JsonSerializer.Serialize(request).AsMemory(), hookCancellation);
@@ -75,12 +75,35 @@ try
         }
         finally
         {
-            if (!hook.HasExited)
+            try
             {
                 hook.Kill(entireProcessTree: true);
-                await hook.WaitForExitAsync(CancellationToken.None);
             }
-            await discardErrors;
+            catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception)
+            {
+            }
+            try
+            {
+                await hook.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(2));
+            }
+            catch (TimeoutException)
+            {
+            }
+            catch (InvalidOperationException)
+            {
+            }
+            hook.StandardOutput.Dispose();
+            hook.StandardError.Dispose();
+            try
+            {
+                await discardErrors.WaitAsync(TimeSpan.FromSeconds(1));
+            }
+            catch (TimeoutException)
+            {
+            }
+            catch (OperationCanceledException)
+            {
+            }
         }
     }, shutdown.Token);
     return 0;
@@ -110,11 +133,11 @@ static async Task<string> ReadHookOutputAsync(StreamReader reader, CancellationT
     return result.ToString();
 }
 
-static async Task DiscardStandardErrorAsync(Stream standardError)
+static async Task DiscardStandardErrorAsync(Stream standardError, CancellationToken cancellationToken)
 {
     try
     {
-        await standardError.CopyToAsync(Stream.Null);
+        await standardError.CopyToAsync(Stream.Null, cancellationToken);
     }
     catch (IOException)
     {
