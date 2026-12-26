@@ -20,11 +20,37 @@
 
 「カレナ」で会話モードが始まり、以後はウェイクワードなしでも応答します。口の再生が正常終了するたびに期限をリセットし、期限切れ後は再びウェイクワードが必要です。開始・終了と残り時間はログで確認できます。`CONVERSATION_TIMEOUT_SECONDS`（IntegrationConsole の環境変数、整数1～86400、既定30秒）で変更できます。再生ガードや無音フィルターは会話モード中も有効です。
 
-既定は**固定モード**です。seed `371262051296519782`、voice-caption「アニメっぽい元気で明るい女の子の声。少し高めだが高すぎない。」、style-caption「明るく元気に、親しみを込めて話す。好きな人と話すときは少し甘く、照れたような柔らかさが混じる。」を使います。これは `MouthSpike --serve` を含む既定条件です。声探しを行う場合はseedを `random` に指定すると、合成ごとにランダム値を生成してログとAPI応答に表示します。
+既定は**固定モード**です。下記の手順で作った参照音声、seed `371262051296519782`、style-caption「明るく元気に、親しみを込めて話す。好きな人と話すときは少し甘く、照れたような柔らかさが混じる。」を使います。参照音声の生成時とランダム探索時は voice-caption「アニメっぽい元気で明るい女の子の声。少し高めだが高すぎない。」を使います。これは `MouthSpike --serve` を含む既定条件です。
 
 CLIと口APIサーバーは同じ `IrodoriTtsClient`、ネイティブエンドポイント、payloadを使用し、統合コンソールは口APIを通じて同じ合成経路に到達します。各入口での優先順位は **CLI オプションまたは `/speak` リクエスト > MouthSpike 環境変数 > 固定既定値**です。環境変数は `IRODORI_TTS_VOICE_CAPTION`、`IRODORI_TTS_STYLE_CAPTION`、`IRODORI_TTS_SEED` を MouthSpike プロセスに設定します。seedを整数で指定すると固定され、`random` は合成ごとにランダムseedを生成します。API は `voiceCaption`、`styleCaption`、整数の `seed` または `randomSeed: true` を受け付けます。`randomSeed: true` と `seed` の同時指定はエラーです。`IRODORI_TTS_API_MODE` は全入口共通の経路設定で、未指定または `native` はネイティブAPI、`openai-compatible` は旧APIを選びます。起動時の `TTS configuration` と各合成の `synthesis voice` ログにAPIモード、`fixed` / `random` モード、caption、seedをUnicodeエスケープしたJSONで表示します。
 
-統合コンソールは既定で `fixed` モードとなり、承認済みのvoice/style captionとseedをリクエストへ明示して送ります。声探しを行う場合は `--voice-mode random` または `INTEGRATION_VOICE_MODE=random` を指定します。コマンドライン指定は環境変数より優先されます。ランダムモードでもcaptionは維持し、mouth APIが各発話のseedを生成して応答します。起動時に現在のモードを表示し、stderrにはUnicodeエスケープした実際の `/speak` JSONボディ（tokenを含まない）を診断用に出力します。応答後の `[mouth]` 行にはモードと実際に使用されたseed・captionが表示されます。
+統合コンソールは既定で `fixed` モードとなり、承認済みのvoice/style captionとseedをリクエストへ明示して送ります。MouthSpike は固定時、voice caption を参照音声に置き換えます。声探しを行う場合は `--voice-mode random` または `INTEGRATION_VOICE_MODE=random` を指定します。コマンドライン指定は環境変数より優先されます。ランダムモードでは参照音声を使わずcaptionを維持し、mouth APIが各発話のseedを生成して応答します。起動時に現在のモードを表示し、stderrにはUnicodeエスケープした実際の `/speak` JSONボディ（tokenを含まない）を診断用に出力します。応答後の `[mouth]` 行にはモードと実際に使用されたseed・captionが表示されます。
+
+### 参照音声の生成と配置
+
+1. 同一PC上でトークン認証付きの Irodori ネイティブAPIを起動し、`IRODORI_TTS_TOKEN` を設定します。参照音声は合成音声のみを保存し、マイク録音は保存しません。以下は PowerShell の例です。トークンをコマンド履歴やファイルに書かないでください。
+2. 次のコマンドで基準文を**参照音声なし**で合成し、既定の `%LOCALAPPDATA%\karena-desktop\reference.wav` に保存します。内容を試聴してから使用してください。リポジトリには追加しません。
+
+```powershell
+$dir = Join-Path $env:LOCALAPPDATA "karena-desktop"
+New-Item -ItemType Directory -Force -Path $dir | Out-Null
+$body = @{
+    text = "こんにちは、けろ。カレナだよ。今日も一緒に頑張ろうね。"
+    seed = [UInt64]371262051296519782
+    voice_caption = "アニメっぽい元気で明るい女の子の声。少し高めだが高すぎない。"
+    style_caption = "明るく元気に、親しみを込めて話す。好きな人と話すときは少し甘く、照れたような柔らかさが混じる。"
+    response_format = "wav"
+} | ConvertTo-Json -Compress
+$headers = @{ Authorization = ("Bearer " + $env:IRODORI_TTS_TOKEN) }
+Invoke-WebRequest "http://127.0.0.1:9880/v1/irodori/synthesize" -Method Post `
+    -Headers $headers -ContentType "application/json; charset=utf-8" `
+    -Body ([Text.Encoding]::UTF8.GetBytes($body)) -OutFile (Join-Path $dir "reference.wav")
+```
+
+3. MouthSpike と Irodori を同じPC・同じファイルシステム上で起動します。別の場所を使う場合は MouthSpike の `IRODORI_TTS_REFERENCE_AUDIO` に両プロセスが読めるローカルの**絶対パス**を設定します。ファイルがない場合、固定モードはエラー（口APIは503）となり、無言で別の声には切り替わりません。`IRODORI_TTS_REFERENCE_AUDIO=none` は明示的に参照音声を無効化し、従来の caption に戻します。旧 `openai-compatible` モードでは `none` を設定してください。
+4. 統合コンソールの既定 `fixed` で「カレナ、こんにちは」「今日はいい天気だね」「また明日ね」など異なる文章を発話し、応答を聞き比べます。口ログの `synthesis voice` で `referenceAudio: true`、固定seed、style caption を確認し、カレナらしい声色が維持されるか記録します。次に `--voice-mode random` で起動し、`referenceAudio: false` とランダムseedを確認します。実際の声色の安定性は実機での聴取が必要です。
+
+採用理由: 対象の [Irodori-Rust の native API 実装](https://github.com/HELPMEEADICE/Irodori-Rust/blob/9370067e990805fe9af3a9067979022bc5b71a3f/src/server.rs) は `reference_audio` にサーバー側ローカルパスを受け付け、参照音声と `voice_caption` の併用を拒否します。そのため native API に参照パスと style caption を送り、voice caption は省略します（口API応答の `voiceCaption` は空文字）。グローバルな参照音声切替ではなく発話ごとの指定を使うため、固定とランダムを安全に切り替えられます。
 
 合成ごとに実際に送った caption と seed を口のログに出します。声探しでは `--seed random` または `IRODORI_TTS_SEED=random` を指定します。気に入った声のseedを記録し、`IRODORI_TTS_SEED`、CLIの `--seed`、またはAPIの `seed` に整数で指定して固定できます。同じseedでも文章・モデル・サーバー環境が異なると完全に同じ音声になるとは限りません。captionはログに表示されるため、秘密情報を含めないでください。
 
@@ -143,7 +169,7 @@ dotnet run --project MouthSpike -c Release -- "こんにちは、カレナ。" "
 dotnet run --project MouthSpike -c Release -- --voice-caption "元気な女の子の声。高すぎず、少し高め。" --style-caption "明るく元気に、親しみを込めて話す。" --seed 42 "こんにちは、カレナ。" "続けてもう一度話します。"
 ```
 
-`--voice-caption`、`--style-caption`、`--seed` はそれぞれ環境変数 `IRODORI_TTS_VOICE_CAPTION`、`IRODORI_TTS_STYLE_CAPTION`、`IRODORI_TTS_SEED` でも指定でき、CLI が優先されます。seed は 0～18446744073709551615 の整数、または合成ごとに生成する `random` です。未指定の場合は決定済みの固定seedを使います。ランダム探索を行う場合は `--seed random` を付けてください。API の優先順位は上記「会話モードと声の調整」を参照してください。同じ seed でも文章やモデル、サーバー環境によって音声が完全に一致するとは限りません。発話テキストが `--` で始まる場合は、オプションの後に `--` を置いてください。
+`--voice-caption`、`--style-caption`、`--seed` はそれぞれ環境変数 `IRODORI_TTS_VOICE_CAPTION`、`IRODORI_TTS_STYLE_CAPTION`、`IRODORI_TTS_SEED` でも指定でき、CLI が優先されます。固定モードで参照音声を使う場合、voice caption は送信されません。seed は 0～18446744073709551615 の整数、または合成ごとに生成する `random` です。未指定の場合は決定済みの固定seedを使います。ランダム探索を行う場合は `--seed random` を付けてください。API の優先順位は上記「会話モードと声の調整」を参照してください。同じ seed でも文章やモデル、サーバー環境によって音声が完全に一致するとは限りません。発話テキストが `--` で始まる場合は、オプションの後に `--` を置いてください。
 
 5. 2文とも順番どおり再生されること、ログに `speech guard entered`、`speech guard extended`、`speech guard exited` が出ることを確認します。音声終了後の猶予中は `IsSpeaking` が true となり、期限後は false になります。サーバー接続失敗時はアドレス、API パス、トークン、モデル名を確認してください。
 

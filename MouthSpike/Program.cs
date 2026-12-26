@@ -19,8 +19,10 @@ if (apiMode is null)
     return 2;
 }
 
-var referenceAudio = Environment.GetEnvironmentVariable("IRODORI_TTS_REFERENCE_AUDIO")
-    ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+var referenceAudioSetting = Environment.GetEnvironmentVariable("IRODORI_TTS_REFERENCE_AUDIO");
+var referenceAudio = string.Equals(referenceAudioSetting, "none", StringComparison.OrdinalIgnoreCase)
+    ? null
+    : referenceAudioSetting ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "karena-desktop", "reference.wav");
 
 if (args is ["--serve"])

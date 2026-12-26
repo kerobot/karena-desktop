@@ -124,9 +124,15 @@ public sealed class IrodoriTtsClient : ITextToSpeechClient
         if (referenceAudio is not null)
         {
             if (_apiMode != IrodoriTtsApiMode.Native)
+            {
+                _log("Reference audio requires the native Irodori API.");
                 throw new InvalidOperationException("Reference audio requires the native Irodori API.");
+            }
             if (!File.Exists(referenceAudio))
+            {
+                _log("The configured reference audio does not exist.");
                 throw new FileNotFoundException("The configured reference audio does not exist.", referenceAudio);
+            }
             voiceCaption = null;
         }
         _log($"synthesis voice {JsonSerializer.Serialize(new
