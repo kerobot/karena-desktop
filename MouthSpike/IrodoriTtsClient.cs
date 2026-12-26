@@ -81,6 +81,18 @@ public sealed class IrodoriTtsClient : ITextToSpeechClient
 
     private string Token { get; }
 
+    public void LogConfiguration()
+    {
+        _log($"TTS configuration {JsonSerializer.Serialize(new
+        {
+            apiMode = _apiMode == IrodoriTtsApiMode.Native ? "native" : "openai-compatible",
+            seedMode = _seed is null ? "random" : "fixed",
+            seed = _seed,
+            voiceCaption = _voiceCaption,
+            styleCaption = _styleCaption
+        })}");
+    }
+
     public Task<byte[]> SynthesizeAsync(string text, CancellationToken cancellationToken = default) =>
         SynthesizeAsync(text, null, cancellationToken);
 

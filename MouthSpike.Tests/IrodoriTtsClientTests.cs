@@ -42,6 +42,30 @@ public sealed class IrodoriTtsClientTests
         Assert.Equal(VoiceSettings.DefaultStyleCaption, synthesis.VoiceSettings.StyleCaption);
     }
 
+    [Theory]
+    [InlineData(null, "fixed")]
+    [InlineData("random", "random")]
+    public void LogConfiguration_ShowsActiveApiAndSeedMode(string? configuredSeed, string expectedMode)
+    {
+        using var httpClient = new HttpClient();
+        var logs = new List<string>();
+        ulong? seed = configuredSeed is null ? VoiceSettings.DefaultSeed : null;
+        var client = new IrodoriTtsClient(httpClient, new Uri("http://127.0.0.1:9880"),
+            "test-token", null, seed: seed, log: logs.Add);
+
+        client.LogConfiguration();
+
+        var line = Assert.Single(logs);
+        Assert.All(line, character => Assert.InRange(character, '\0', '\x7f'));
+        using var settings = JsonDocument.Parse(line["TTS configuration ".Length..]);
+        Assert.Equal("native", settings.RootElement.GetProperty("apiMode").GetString());
+        Assert.Equal(expectedMode, settings.RootElement.GetProperty("seedMode").GetString());
+        Assert.Equal(VoiceSettings.DefaultVoiceCaption,
+            settings.RootElement.GetProperty("voiceCaption").GetString());
+        Assert.Equal(VoiceSettings.DefaultStyleCaption,
+            settings.RootElement.GetProperty("styleCaption").GetString());
+    }
+
     [Fact]
     public async Task SynthesizeAsync_RandomModeGeneratesANewSeedForEachSynthesis()
     {

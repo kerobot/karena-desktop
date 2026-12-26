@@ -16,7 +16,7 @@ Errors: `401` missing/invalid token; `409` another event-stream client is alread
 
 ## Mouth API
 
-Run `dotnet run --project MouthSpike -c Release -- --serve`. The service binds to `127.0.0.1:9878`; configure `MOUTH_SPIKE_API_TOKEN` and `IRODORI_TTS_TOKEN` in the environment. The underlying Irodori endpoint must also be loopback. MouthSpike defaults to the native `POST /v1/irodori/synthesize` API; set `IRODORI_TTS_API_MODE=openai-compatible` only for servers that require `/v1/audio/speech`, and configure `IRODORI_TTS_MODEL` for that mode.
+Run `dotnet run --project MouthSpike -c Release -- --serve`. The service binds to `127.0.0.1:9878`; configure `MOUTH_SPIKE_API_TOKEN` and `IRODORI_TTS_TOKEN` in the environment. The underlying Irodori endpoint must also be loopback. MouthSpike defaults to the native `POST /v1/irodori/synthesize` API; set `IRODORI_TTS_API_MODE=openai-compatible` only for servers that require `/v1/audio/speech`, and configure `IRODORI_TTS_MODEL` for that mode. Startup logs show `apiMode`, default `seedMode`, seed, and captions; each synthesis logs the actual resolved mode and values. All JSON log text uses the default System.Text.Json encoder, escaping non-ASCII characters.
 
 ### `GET /status`
 

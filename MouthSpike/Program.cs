@@ -53,6 +53,7 @@ if (args is ["--serve"])
         serveOptions!.VoiceCaption, serveOptions.StyleCaption, serveOptions.Seed,
         message => Console.Error.WriteLine($"{DateTimeOffset.Now:HH:mm:ss.fff zzz} [mouth] {message}"),
         apiMode.Value);
+    serveTtsClient.LogConfiguration();
     await using var serveQueue = new SpeechPlaybackQueue(serveTtsClient, new NAudioWavePlayer(), serveGuard,
         guardTail, message => Console.Error.WriteLine($"{DateTimeOffset.Now:HH:mm:ss.fff zzz} [mouth] {message}"));
     await using var app = MouthApi.Create(serveQueue, serveGuard, apiToken);
@@ -84,6 +85,7 @@ using var guard = new SpeechActivityGuard();
 var ttsClient = new IrodoriTtsClient(
     httpClient, new Uri(endpoint), token, model, voice,
     options!.VoiceCaption, options.StyleCaption, options.Seed, apiMode: apiMode.Value);
+ttsClient.LogConfiguration();
 await using var queue = new SpeechPlaybackQueue(ttsClient, new NAudioWavePlayer(), guard);
 foreach (var text in options.Texts)
 {

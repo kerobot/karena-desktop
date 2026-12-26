@@ -22,7 +22,7 @@
 
 既定は**固定モード**です。seed `371262051296519782`、voice-caption「アニメっぽい元気で明るい女の子の声。少し高めだが高すぎない。」、style-caption「明るく元気に、親しみを込めて話す。好きな人と話すときは少し甘く、照れたような柔らかさが混じる。」を使います。これは `MouthSpike --serve` を含む既定条件です。声探しを行う場合はseedを `random` に指定すると、合成ごとにランダム値を生成してログとAPI応答に表示します。
 
-各項目の優先順位は **口 API の `/speak` リクエスト > MouthSpike の環境変数 > 上記の既定値**です。CLI モードでは **CLI オプション > 環境変数 > 既定値**です。環境変数は `IRODORI_TTS_VOICE_CAPTION`、`IRODORI_TTS_STYLE_CAPTION`、`IRODORI_TTS_SEED` を MouthSpike のプロセスに設定します。seed を整数で指定すると固定され、`random` を指定すると合成ごとに新しく生成します。API は `voiceCaption`、`styleCaption`、整数の `seed` または `randomSeed: true` を受け付けます。`randomSeed: true` と `seed` の同時指定はエラーです。
+CLIと口APIサーバーは同じ `IrodoriTtsClient`、ネイティブエンドポイント、payloadを使用し、統合コンソールは口APIを通じて同じ合成経路に到達します。各入口での優先順位は **CLI オプションまたは `/speak` リクエスト > MouthSpike 環境変数 > 固定既定値**です。環境変数は `IRODORI_TTS_VOICE_CAPTION`、`IRODORI_TTS_STYLE_CAPTION`、`IRODORI_TTS_SEED` を MouthSpike プロセスに設定します。seedを整数で指定すると固定され、`random` は合成ごとにランダムseedを生成します。API は `voiceCaption`、`styleCaption`、整数の `seed` または `randomSeed: true` を受け付けます。`randomSeed: true` と `seed` の同時指定はエラーです。`IRODORI_TTS_API_MODE` は全入口共通の経路設定で、未指定または `native` はネイティブAPI、`openai-compatible` は旧APIを選びます。起動時の `TTS configuration` と各合成の `synthesis voice` ログにAPIモード、`fixed` / `random` モード、caption、seedをUnicodeエスケープしたJSONで表示します。
 
 合成ごとに実際に送った caption と seed を口のログに出します。声探しでは `--seed random` または `IRODORI_TTS_SEED=random` を指定します。気に入った声のseedを記録し、`IRODORI_TTS_SEED`、CLIの `--seed`、またはAPIの `seed` に整数で指定して固定できます。同じseedでも文章・モデル・サーバー環境が異なると完全に同じ音声になるとは限りません。captionはログに表示されるため、秘密情報を含めないでください。
 
@@ -92,7 +92,7 @@ dotnet run --project EarSpike C:\temp\test1.wav C:\temp\silero_vad.onnx C:\temp\
 
 既定では[Irodori-Rust `9370067`](https://github.com/HELPMEEADICE/Irodori-Rust/tree/9370067e990805fe9af3a9067979022bc5b71a3f) のネイティブ `POST /v1/irodori/synthesize` を使います。同サーバーの[`src/server.rs`](https://github.com/HELPMEEADICE/Irodori-Rust/blob/9370067e990805fe9af3a9067979022bc5b71a3f/src/server.rs) はネイティブルートの `text` をそのまま合成リクエストにし、[`src/engine.rs`](https://github.com/HELPMEEADICE/Irodori-Rust/blob/9370067e990805fe9af3a9067979022bc5b71a3f/src/engine.rs) は `seed` を初期ノイズとサンプリングへ、captionをVoice/Style条件へ渡します。実機でOpenAI互換API経由ではseed固定表示にもかかわらず声色が変わったため、互換層による変換・無視の可能性を避けるネイティブルートを既定にしました。以前の `/v1/audio/speech` 経路が必要なサーバーでは `IRODORI_TTS_API_MODE=openai-compatible` を指定できます。ログには `apiMode` とseedの `seedMode`（`fixed` / `random`）を表示します。
 
-同じ入力・seed・captionでWAVが再現するかは、実際に使うサーバーとGPUで次のように比較します（PowerShell、トークンは環境変数から読み込み、WAVは一時フォルダーへ保存します）。
+同じ入力・seed・captionをCLIと口APIで指定した場合、`dotnet test MouthSpike.Tests -c Release` の `Speak_DefaultSettingsUseSameNativePayloadAsDirectClient` が両入口の送信先と完全なリクエストpayloadが一致することを確認します。実際のサーバーで生成音声が安定するかは、同じ本番サーバー/GPUへ同一JSONを2回送信して、返却WAVをハッシュ比較します（PowerShell、トークンは環境変数から読み込み、WAVは一時フォルダーへ保存します）。これはCLIと口APIが共通で使用するネイティブ合成APIを直接検証します。
 
 ```powershell
 $uri = "http://127.0.0.1:9880/v1/irodori/synthesize"

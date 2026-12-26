@@ -100,7 +100,10 @@ public sealed class MouthApiTests
         await service.HandleSpeakAsync(context);
 
         Assert.Equal(StatusCodes.Status200OK, context.Response.StatusCode);
+        Assert.Equal("/v1/irodori/synthesize", handler.Path);
         using var payload = JsonDocument.Parse(handler.Body!);
+        Assert.Equal("こんにちは", payload.RootElement.GetProperty("text").GetString());
+        Assert.Equal("wav", payload.RootElement.GetProperty("response_format").GetString());
         Assert.Equal("指定声", payload.RootElement.GetProperty("voice_caption").GetString());
         Assert.Equal("環境口調", payload.RootElement.GetProperty("style_caption").GetString());
         Assert.Equal(0UL, payload.RootElement.GetProperty("seed").GetUInt64());
@@ -112,7 +115,35 @@ public sealed class MouthApiTests
         Assert.Equal("環境口調", response.StyleCaption);
         Assert.Equal(0UL, response.Seed);
         using var logged = JsonDocument.Parse(Assert.Single(logs)["synthesis voice ".Length..]);
+        Assert.Equal("native", logged.RootElement.GetProperty("apiMode").GetString());
+        Assert.Equal("fixed", logged.RootElement.GetProperty("seedMode").GetString());
         Assert.Equal(0UL, logged.RootElement.GetProperty("seed").GetUInt64());
+    }
+
+    [Fact]
+    public async Task Speak_DefaultSettingsUseSameNativePayloadAsDirectClient()
+    {
+        const string text = "同じ文章です。";
+        using var directHandler = new RecordingHandler();
+        using var directHttp = new HttpClient(directHandler);
+        var directClient = new IrodoriTtsClient(directHttp, new Uri("http://127.0.0.1:9880"),
+            "test-token", null);
+        await directClient.SynthesizeWithVoiceAsync(text);
+
+        using var apiHandler = new RecordingHandler();
+        using var apiHttp = new HttpClient(apiHandler);
+        var apiClient = new IrodoriTtsClient(apiHttp, new Uri("http://127.0.0.1:9880"),
+            "test-token", null);
+        using var guard = new SpeechActivityGuard(_ => { });
+        await using var queue = new SpeechPlaybackQueue(apiClient, new FakeAudioPlayer(), guard);
+        var service = new MouthApiService(queue, guard, Token);
+        var context = NewContext(new SpeakRequest(Guid.NewGuid(), DateTimeOffset.UtcNow, text));
+
+        await service.HandleSpeakAsync(context);
+
+        Assert.Equal("/v1/irodori/synthesize", directHandler.Path);
+        Assert.Equal(directHandler.Path, apiHandler.Path);
+        Assert.Equal(directHandler.Body, apiHandler.Body);
     }
 
     [Fact]
@@ -121,8 +152,9 @@ public sealed class MouthApiTests
         using var guard = new SpeechActivityGuard(_ => { });
         using var handler = new RecordingHandler();
         using var http = new HttpClient(handler);
+        var logs = new List<string>();
         var tts = new IrodoriTtsClient(http, new Uri("http://127.0.0.1:9880"),
-            "test-token", "test-model");
+            "test-token", null, log: logs.Add);
         await using var queue = new SpeechPlaybackQueue(tts, new FakeAudioPlayer(), guard);
         var service = new MouthApiService(queue, guard, Token);
         var context = NewContext(new SpeakRequest(Guid.NewGuid(), DateTimeOffset.UtcNow, "こんにちは",
@@ -134,8 +166,13 @@ public sealed class MouthApiTests
         var response = await JsonSerializer.DeserializeAsync<SpeakResponse>(
             context.Response.Body, new JsonSerializerOptions(JsonSerializerDefaults.Web));
         using var payload = JsonDocument.Parse(handler.Body!);
+        Assert.Equal("/v1/irodori/synthesize", handler.Path);
+        Assert.Equal("こんにちは", payload.RootElement.GetProperty("text").GetString());
         Assert.Equal(payload.RootElement.GetProperty("seed").GetUInt64(), response!.Seed);
         Assert.NotEqual(VoiceSettings.DefaultSeed, response.Seed);
+        using var logged = JsonDocument.Parse(Assert.Single(logs)["synthesis voice ".Length..]);
+        Assert.Equal("native", logged.RootElement.GetProperty("apiMode").GetString());
+        Assert.Equal("random", logged.RootElement.GetProperty("seedMode").GetString());
     }
 
     [Fact]
@@ -200,9 +237,11 @@ public sealed class MouthApiTests
     private sealed class RecordingHandler : HttpMessageHandler
     {
         public string? Body { get; private set; }
+        public string? Path { get; private set; }
         protected override async Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            Path = request.RequestUri?.AbsolutePath;
             Body = await request.Content!.ReadAsStringAsync(cancellationToken);
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([1, 2, 3]) };
         }
