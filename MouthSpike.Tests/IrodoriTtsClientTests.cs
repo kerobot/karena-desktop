@@ -16,24 +16,25 @@ public sealed class IrodoriTtsClientTests
             httpClient,
             new Uri("http://127.0.0.1:9880"),
             "test-token",
-            "test-model",
+            null,
             "test-voice");
 
         var synthesis = await client.SynthesizeWithVoiceAsync("hello");
 
         Assert.Equal(new byte[] { 1, 2, 3 }, synthesis.Audio);
         Assert.Equal(HttpMethod.Post, handler.Method);
-        Assert.Equal("/v1/audio/speech", handler.Path);
+        Assert.Equal("/v1/irodori/synthesize", handler.Path);
         Assert.Equal("Bearer", handler.AuthorizationScheme);
         Assert.Equal("test-token", handler.AuthorizationParameter);
         using var request = JsonDocument.Parse(handler.Body!);
-        Assert.Equal("test-model", request.RootElement.GetProperty("model").GetString());
-        Assert.Equal("hello", request.RootElement.GetProperty("input").GetString());
-        Assert.Equal("test-voice", request.RootElement.GetProperty("voice").GetString());
-        Assert.Equal("wav", request.RootElement.GetProperty("response_format").GetString());
+        Assert.Equal("hello", request.RootElement.GetProperty("text").GetString());
         Assert.Equal(VoiceSettings.DefaultVoiceCaption,
             request.RootElement.GetProperty("voice_caption").GetString());
         Assert.Equal(VoiceSettings.DefaultStyleCaption, request.RootElement.GetProperty("style_caption").GetString());
+        Assert.Equal("wav", request.RootElement.GetProperty("response_format").GetString());
+        Assert.False(request.RootElement.TryGetProperty("input", out _));
+        Assert.False(request.RootElement.TryGetProperty("model", out _));
+        Assert.False(request.RootElement.TryGetProperty("voice", out _));
         var wireSeed = request.RootElement.GetProperty("seed").GetUInt64();
         Assert.Equal(VoiceSettings.DefaultSeed, wireSeed);
         Assert.Equal(wireSeed, synthesis.VoiceSettings.Seed);
@@ -66,12 +67,31 @@ public sealed class IrodoriTtsClientTests
 
         await client.SynthesizeAsync("hello");
 
-        Assert.Equal("/v1/audio/speech", handler.Path);
+        Assert.Equal("/v1/irodori/synthesize", handler.Path);
         Assert.Equal("Bearer", handler.AuthorizationScheme);
         using var request = JsonDocument.Parse(handler.Body!);
         Assert.Equal("元気な女の子の声。", request.RootElement.GetProperty("voice_caption").GetString());
         Assert.Equal("明るく話す。", request.RootElement.GetProperty("style_caption").GetString());
         Assert.Equal(42UL, request.RootElement.GetProperty("seed").GetUInt64());
+    }
+
+    [Fact]
+    public async Task SynthesizeAsync_UsesOpenAiCompatibleEndpointOnlyWhenConfigured()
+    {
+        using var handler = new RecordingHandler();
+        using var httpClient = new HttpClient(handler);
+        var client = new IrodoriTtsClient(
+            httpClient, new Uri("http://127.0.0.1:9880"), "test-token", "test-model", "test-voice",
+            apiMode: IrodoriTtsApiMode.OpenAiCompatible);
+
+        await client.SynthesizeAsync("hello");
+
+        Assert.Equal("/v1/audio/speech", handler.Path);
+        using var request = JsonDocument.Parse(handler.Body!);
+        Assert.Equal("hello", request.RootElement.GetProperty("input").GetString());
+        Assert.Equal("test-model", request.RootElement.GetProperty("model").GetString());
+        Assert.Equal("test-voice", request.RootElement.GetProperty("voice").GetString());
+        Assert.False(request.RootElement.TryGetProperty("text", out _));
     }
 
     [Fact]
@@ -95,6 +115,8 @@ public sealed class IrodoriTtsClientTests
         Assert.Contains(@"\u6307\u5B9A\u58F0\uD83D\uDE00", line);
         Assert.Contains(@"\u6307\u5B9A\u8A71\u3057\u65B9", line);
         using var logged = JsonDocument.Parse(line["synthesis voice ".Length..]);
+        Assert.Equal("native", logged.RootElement.GetProperty("apiMode").GetString());
+        Assert.Equal("fixed", logged.RootElement.GetProperty("seedMode").GetString());
         Assert.Equal(request.RootElement.GetProperty("voice_caption").GetString(), logged.RootElement.GetProperty("voiceCaption").GetString());
         Assert.Equal(request.RootElement.GetProperty("style_caption").GetString(), logged.RootElement.GetProperty("styleCaption").GetString());
         Assert.Equal(42UL, logged.RootElement.GetProperty("seed").GetUInt64());
@@ -114,6 +136,7 @@ public sealed class IrodoriTtsClientTests
 
         using var request = JsonDocument.Parse(handler.Body!);
         using var logged = JsonDocument.Parse(Assert.Single(logs)["synthesis voice ".Length..]);
+        Assert.Equal("random", logged.RootElement.GetProperty("seedMode").GetString());
         Assert.Equal(request.RootElement.GetProperty("seed").GetUInt64(), logged.RootElement.GetProperty("seed").GetUInt64());
     }
 
@@ -132,7 +155,7 @@ public sealed class IrodoriTtsClientTests
         using var logged = JsonDocument.Parse(Assert.Single(logs)["synthesis voice ".Length..]);
         Assert.Equal(request.RootElement.GetProperty("seed").GetUInt64(), logged.RootElement.GetProperty("seed").GetUInt64());
         Assert.Equal(logged.RootElement.GetProperty("seed").GetUInt64(), result.VoiceSettings.Seed);
-        Assert.Equal("hello", request.RootElement.GetProperty("input").GetString());
+        Assert.Equal("hello", request.RootElement.GetProperty("text").GetString());
         Assert.Equal(VoiceSettings.DefaultVoiceCaption, result.VoiceSettings.VoiceCaption);
         Assert.Equal(VoiceSettings.DefaultStyleCaption, result.VoiceSettings.StyleCaption);
     }
@@ -147,6 +170,16 @@ public sealed class IrodoriTtsClientTests
             new Uri("https://example.com"),
             "test-token",
             "test-model"));
+    }
+
+    [Fact]
+    public void Constructor_RequiresModelForOpenAiCompatibleMode()
+    {
+        using var httpClient = new HttpClient();
+
+        Assert.Throws<ArgumentNullException>(() => new IrodoriTtsClient(
+            httpClient, new Uri("http://127.0.0.1:9880"), "test-token", null,
+            apiMode: IrodoriTtsApiMode.OpenAiCompatible));
     }
 
     private sealed class RecordingHandler : HttpMessageHandler

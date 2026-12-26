@@ -10,7 +10,7 @@
 
 1. .NET 10 SDK、Vulkan 対応ドライバー、Windows の既定マイクを用意し、`dotnet build IntegrationConsole/IntegrationConsole.csproj -c Release` と `dotnet build MouthSpike/MouthSpike.csproj -c Release` を実行します。
 2. MouthSpike、Irodori-TTS、EyeSpike をそれぞれ起動します。MouthSpike の HTTP API は `dotnet run --project MouthSpike -c Release -- --serve` で起動し、`127.0.0.1:9878` のみで待ち受けます。EyeSpike は既定でカメラ OFF のため、キャプチャ前に画面で ON にします。
-3. シークレット管理から `EAR_SPIKE_API_TOKEN`、`MOUTH_SPIKE_API_TOKEN`、`IRODORI_TTS_TOKEN`、`IRODORI_TTS_MODEL`、`EYE_SPIKE_TOKEN` を環境変数に設定します。モデルのパスは `SILERO_VAD_MODEL` と `WHISPER_MODEL` に設定してください。値をソース、コマンド履歴、ログに残さないでください。
+3. シークレット管理から `EAR_SPIKE_API_TOKEN`、`MOUTH_SPIKE_API_TOKEN`、`IRODORI_TTS_TOKEN`、`EYE_SPIKE_TOKEN` を環境変数に設定します。モデルのパスは `SILERO_VAD_MODEL` と `WHISPER_MODEL` に設定してください。`IRODORI_TTS_MODEL` は `IRODORI_TTS_API_MODE=openai-compatible` の場合のみ設定します。値をソース、コマンド履歴、ログに残さないでください。
 4. `dotnet run --project IntegrationConsole -c Release` を実行します。マイク使用中は赤い表示が出ます。`Ctrl+Shift+F9` でグローバルミュートを切り替えます。ホットキー登録に失敗した場合は、コンソールにフォーカスして `M` を押します。Ctrl+C で終了します。
 5. 目を単発取得する場合は、別コンソールで `dotnet run --project IntegrationConsole -c Release -- --capture-eye` を実行します。ログには解像度と遅延のみを出し、画像を表示・保存しません。
 
@@ -88,9 +88,30 @@ dotnet run --project EarSpike C:\temp\test1.wav C:\temp\silero_vad.onnx C:\temp\
 
 ## Phase 0: 口スパイク
 
-`MouthSpike` は外部の Irodori-TTS サーバーに OpenAI 互換の `/v1/audio/speech` リクエストを送り、WAV 応答を NAudio で再生する CLI です。テキストは FIFO キューで処理され、1つの発話が再生されるまで次の合成・再生を開始しません。発話中ガードの期限は音声の長さと猶予時間を加算し、開始・延長・終了をログに出します。合成クライアントと再生器はインターフェースで差し替えられるため、テストはサーバーや音声デバイスなしで実行できます。
+`MouthSpike` は外部の Irodori-TTS サーバーにネイティブ `/v1/irodori/synthesize` リクエストを送り、WAV 応答を NAudio で再生する CLI です。`IRODORI_TTS_API_MODE=openai-compatible` で OpenAI 互換 `/v1/audio/speech` も選べます。テキストは FIFO キューで処理され、1つの発話が再生されるまで次の合成・再生を開始しません。発話中ガードの期限は音声の長さと猶予時間を加算し、開始・延長・終了をログに出します。合成クライアントと再生器はインターフェースで差し替えられるため、テストはサーバーや音声デバイスなしで実行できます。
 
-声の指定が実際に効くか確認するため、READMEで固定している[Irodori-Rustの実装](https://github.com/HELPMEEADICE/Irodori-Rust/tree/9370067e990805fe9af3a9067979022bc5b71a3f)を確認しました。[`src/server.rs`](https://github.com/HELPMEEADICE/Irodori-Rust/blob/9370067e990805fe9af3a9067979022bc5b71a3f/src/server.rs) は `/v1/audio/speech` の `input` を `text` に変換してから `seed`・`voice_caption`・`style_caption` を合成リクエストへ渡し、[`src/engine.rs`](https://github.com/HELPMEEADICE/Irodori-Rust/blob/9370067e990805fe9af3a9067979022bc5b71a3f/src/engine.rs) はseedを乱数生成に使い、captionをVoice/Style条件として符号化します。この確認済みバージョンでは現行経路で値が使われるため、ネイティブAPIへの切替は不要と判断しました。別サーバーや別バージョンでは互換API拡張に対応しているとは限らないため、要求とログのseed/captionを照合してください。
+既定では[Irodori-Rust `9370067`](https://github.com/HELPMEEADICE/Irodori-Rust/tree/9370067e990805fe9af3a9067979022bc5b71a3f) のネイティブ `POST /v1/irodori/synthesize` を使います。同サーバーの[`src/server.rs`](https://github.com/HELPMEEADICE/Irodori-Rust/blob/9370067e990805fe9af3a9067979022bc5b71a3f/src/server.rs) はネイティブルートの `text` をそのまま合成リクエストにし、[`src/engine.rs`](https://github.com/HELPMEEADICE/Irodori-Rust/blob/9370067e990805fe9af3a9067979022bc5b71a3f/src/engine.rs) は `seed` を初期ノイズとサンプリングへ、captionをVoice/Style条件へ渡します。実機でOpenAI互換API経由ではseed固定表示にもかかわらず声色が変わったため、互換層による変換・無視の可能性を避けるネイティブルートを既定にしました。以前の `/v1/audio/speech` 経路が必要なサーバーでは `IRODORI_TTS_API_MODE=openai-compatible` を指定できます。ログには `apiMode` とseedの `seedMode`（`fixed` / `random`）を表示します。
+
+同じ入力・seed・captionでWAVが再現するかは、実際に使うサーバーとGPUで次のように比較します（PowerShell、トークンは環境変数から読み込み、WAVは一時フォルダーへ保存します）。
+
+```powershell
+$uri = "http://127.0.0.1:9880/v1/irodori/synthesize"
+$body = @{
+    text = "こんにちは、カレナ。"
+    seed = [UInt64]371262051296519782
+    voice_caption = "アニメっぽい元気で明るい女の子の声。少し高めだが高すぎない。"
+    style_caption = "明るく元気に、親しみを込めて話す。好きな人と話すときは少し甘く、照れたような柔らかさが混じる。"
+    response_format = "wav"
+} | ConvertTo-Json -Compress
+$headers = @{ Authorization = ("Bearer " + $env:IRODORI_TTS_TOKEN) }
+$wav1 = Join-Path $env:TEMP "irodori-repeat-1.wav"
+$wav2 = Join-Path $env:TEMP "irodori-repeat-2.wav"
+Invoke-WebRequest -Method Post -Uri $uri -Headers $headers -ContentType "application/json" -Body $body -OutFile $wav1
+Invoke-WebRequest -Method Post -Uri $uri -Headers $headers -ContentType "application/json" -Body $body -OutFile $wav2
+Get-FileHash $wav1, $wav2 -Algorithm SHA256
+```
+
+一致するSHA-256はWAVバイト列が一致したことを示します。一致しない場合もseed/captionが無視されたとは限りません。Irodori-Rustはseedを使用しますが、GPUやドライバー等が異なると同一seedでもビット単位の一致を保証しないため、同一環境で再試行し、`synthesis voice` ログの `apiMode`、`seedMode`、seed、captionとサーバーのモデル・設定を併せて確認してください。
 
 ### テスト
 
@@ -108,7 +129,7 @@ dotnet test MouthSpike.Tests -c Release
 
 ```powershell
 $env:IRODORI_TTS_TOKEN = "<locally configured token>"
-$env:IRODORI_TTS_MODEL = "<model name accepted by the server>"
+$env:IRODORI_TTS_MODEL = "<model name accepted by the server>" # Only for openai-compatible mode
 $env:IRODORI_TTS_URL = "http://127.0.0.1:9880/"
 $env:IRODORI_TTS_VOICE = "default"
 dotnet run --project MouthSpike -c Release -- "こんにちは、カレナ。" "続けてもう一度話します。"

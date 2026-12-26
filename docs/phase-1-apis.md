@@ -16,7 +16,7 @@ Errors: `401` missing/invalid token; `409` another event-stream client is alread
 
 ## Mouth API
 
-Run `dotnet run --project MouthSpike -c Release -- --serve`. The service binds to `127.0.0.1:9878`; configure `MOUTH_SPIKE_API_TOKEN`, `IRODORI_TTS_TOKEN`, and `IRODORI_TTS_MODEL` in the environment. The underlying Irodori endpoint must also be loopback.
+Run `dotnet run --project MouthSpike -c Release -- --serve`. The service binds to `127.0.0.1:9878`; configure `MOUTH_SPIKE_API_TOKEN` and `IRODORI_TTS_TOKEN` in the environment. The underlying Irodori endpoint must also be loopback. MouthSpike defaults to the native `POST /v1/irodori/synthesize` API; set `IRODORI_TTS_API_MODE=openai-compatible` only for servers that require `/v1/audio/speech`, and configure `IRODORI_TTS_MODEL` for that mode.
 
 ### `GET /status`
 
@@ -36,7 +36,7 @@ Authenticated JSON request, maximum 16 KiB:
 {"id":"4a3265f1-bfab-4d15-9c84-ed9f91e829ac","timestamp":"2026-01-01T00:00:00Z","text":"こんにちは"}
 ```
 
-The body must contain a non-empty UUID, text of at most 4096 characters, and a timestamp within 60 seconds of server time. Optional `voiceCaption` and `styleCaption` must be nonempty and at most 4096 characters each. Optional `seed` is an unsigned 64-bit integer; `randomSeed: true` requests a newly generated seed and cannot be combined with `seed`. If no seed override is supplied, the fixed default seed is `371262051296519782`, with the captions listed in the README. Per-request values override `IRODORI_TTS_VOICE_CAPTION`, `IRODORI_TTS_STYLE_CAPTION`, and `IRODORI_TTS_SEED`; the environment overrides the defaults. Set `IRODORI_TTS_SEED=random` or send `randomSeed: true` for optional voice discovery. The service logs the actual captions and seed passed to Irodori for every synthesis; do not include secrets in captions. The same ID is accepted at most once during that freshness window. The response waits for queued synthesis and playback to complete:
+The body must contain a non-empty UUID, text of at most 4096 characters, and a timestamp within 60 seconds of server time. Optional `voiceCaption` and `styleCaption` must be nonempty and at most 4096 characters each. Optional `seed` is an unsigned 64-bit integer; `randomSeed: true` requests a newly generated seed and cannot be combined with `seed`. If no seed override is supplied, the fixed default seed is `371262051296519782`, with the captions listed in the README. Per-request values override `IRODORI_TTS_VOICE_CAPTION`, `IRODORI_TTS_STYLE_CAPTION`, and `IRODORI_TTS_SEED`; the environment overrides the defaults. Set `IRODORI_TTS_SEED=random` or send `randomSeed: true` for optional voice discovery. MouthSpike logs the actual `apiMode`, `seedMode` (`fixed` or `random`), captions, and seed passed to Irodori for every synthesis; do not include secrets in captions. The same ID is accepted at most once during that freshness window. The response waits for queued synthesis and playback to complete:
 
 ```json
 {"id":"4a3265f1-bfab-4d15-9c84-ed9f91e829ac","synthesisMs":420.5,"playbackMs":860.1,"seed":371262051296519782,"voiceCaption":"アニメっぽい元気で明るい女の子の声。少し高めだが高すぎない。","styleCaption":"明るく元気に、親しみを込めて話す。好きな人と話すときは少し甘く、照れたような柔らかさが混じる。"}

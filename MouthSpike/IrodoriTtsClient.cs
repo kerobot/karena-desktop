@@ -28,29 +28,38 @@ public interface ITextToSpeechClient
 
 public sealed record SynthesizedSpeech(byte[] Audio, VoiceSettings VoiceSettings);
 
+public enum IrodoriTtsApiMode
+{
+    Native,
+    OpenAiCompatible
+}
+
 public sealed class IrodoriTtsClient : ITextToSpeechClient
 {
     private readonly HttpClient _httpClient;
     private readonly Uri _speechEndpoint;
-    private readonly string _model;
+    private readonly string? _model;
     private readonly string _voice;
     private readonly string? _voiceCaption;
     private readonly string? _styleCaption;
     private readonly ulong? _seed;
+    private readonly IrodoriTtsApiMode _apiMode;
     private readonly Action<string> _log;
 
     public IrodoriTtsClient(
-        HttpClient httpClient, Uri baseAddress, string token, string model, string voice = "default",
+        HttpClient httpClient, Uri baseAddress, string token, string? model, string voice = "default",
         string? voiceCaption = null, string? styleCaption = null, ulong? seed = VoiceSettings.DefaultSeed,
-        Action<string>? log = null)
+        Action<string>? log = null, IrodoriTtsApiMode apiMode = IrodoriTtsApiMode.Native)
     {
         ArgumentNullException.ThrowIfNull(httpClient);
         ArgumentNullException.ThrowIfNull(baseAddress);
         ArgumentException.ThrowIfNullOrWhiteSpace(token);
-        ArgumentException.ThrowIfNullOrWhiteSpace(model);
+        if (apiMode == IrodoriTtsApiMode.OpenAiCompatible)
+            ArgumentException.ThrowIfNullOrWhiteSpace(model);
         ArgumentException.ThrowIfNullOrWhiteSpace(voice);
         if (voiceCaption is not null) ArgumentException.ThrowIfNullOrWhiteSpace(voiceCaption);
         if (styleCaption is not null) ArgumentException.ThrowIfNullOrWhiteSpace(styleCaption);
+        if (!Enum.IsDefined(apiMode)) throw new ArgumentOutOfRangeException(nameof(apiMode));
 
         if (!baseAddress.IsAbsoluteUri || (baseAddress.Scheme != Uri.UriSchemeHttp && baseAddress.Scheme != Uri.UriSchemeHttps) || !baseAddress.IsLoopback)
         {
@@ -58,12 +67,14 @@ public sealed class IrodoriTtsClient : ITextToSpeechClient
         }
 
         _httpClient = httpClient;
-        _speechEndpoint = new Uri(EnsureTrailingSlash(baseAddress), "v1/audio/speech");
+        _speechEndpoint = new Uri(EnsureTrailingSlash(baseAddress),
+            apiMode == IrodoriTtsApiMode.Native ? "v1/irodori/synthesize" : "v1/audio/speech");
         _model = model;
         _voice = voice;
         _voiceCaption = voiceCaption ?? VoiceSettings.DefaultVoiceCaption;
         _styleCaption = styleCaption ?? VoiceSettings.DefaultStyleCaption;
         _seed = seed;
+        _apiMode = apiMode;
         _log = log ?? Console.Error.WriteLine;
         Token = token;
     }
@@ -83,25 +94,25 @@ public sealed class IrodoriTtsClient : ITextToSpeechClient
         ArgumentException.ThrowIfNullOrWhiteSpace(text);
         if (settings is not null && !settings.IsValid())
             throw new ArgumentException("Invalid voice settings.", nameof(settings));
-        var voiceCaption = settings?.VoiceCaption ?? _voiceCaption;
-        var styleCaption = settings?.StyleCaption ?? _styleCaption;
+        var voiceCaption = settings?.VoiceCaption ?? _voiceCaption ?? VoiceSettings.DefaultVoiceCaption;
+        var styleCaption = settings?.StyleCaption ?? _styleCaption ?? VoiceSettings.DefaultStyleCaption;
+        var randomSeed = settings?.RandomSeed == true || (settings?.Seed is null && _seed is null);
         var seed = settings?.RandomSeed == true ? null : settings?.Seed ?? _seed;
         if (seed is null)
             seed = VoiceSettings.CreateRandomSeed();
-        _log($"synthesis voice {JsonSerializer.Serialize(new { seed, voiceCaption, styleCaption })}");
+        _log($"synthesis voice {JsonSerializer.Serialize(new
+        {
+            apiMode = _apiMode == IrodoriTtsApiMode.Native ? "native" : "openai-compatible",
+            seedMode = randomSeed ? "random" : "fixed",
+            seed,
+            voiceCaption,
+            styleCaption
+        })}");
 
         using var request = new HttpRequestMessage(HttpMethod.Post, _speechEndpoint)
         {
-            Content = JsonContent.Create(new
-            {
-                model = _model,
-                input = text,
-                voice = _voice,
-                response_format = "wav",
-                voice_caption = voiceCaption,
-                style_caption = styleCaption,
-                seed
-            }, options: new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull })
+            Content = JsonContent.Create(CreatePayload(text, voiceCaption, styleCaption, seed.Value),
+                options: new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull })
         };
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token);
 
@@ -117,6 +128,30 @@ public sealed class IrodoriTtsClient : ITextToSpeechClient
 
         return new SynthesizedSpeech(audio, new VoiceSettings(voiceCaption, styleCaption, seed));
     }
+
+    private object CreatePayload(string text, string voiceCaption, string styleCaption, ulong seed) =>
+        _apiMode switch
+        {
+            IrodoriTtsApiMode.Native => new
+            {
+                text,
+                response_format = "wav",
+                voice_caption = voiceCaption,
+                style_caption = styleCaption,
+                seed
+            },
+            IrodoriTtsApiMode.OpenAiCompatible => new
+            {
+                model = _model!,
+                input = text,
+                voice = _voice,
+                response_format = "wav",
+                voice_caption = voiceCaption,
+                style_caption = styleCaption,
+                seed
+            },
+            _ => throw new ArgumentOutOfRangeException(nameof(_apiMode))
+        };
 
     private static Uri EnsureTrailingSlash(Uri uri) =>
         uri.AbsoluteUri.EndsWith("/", StringComparison.Ordinal) ? uri : new Uri(uri.AbsoluteUri + "/", UriKind.Absolute);
