@@ -100,6 +100,13 @@ public sealed class MouthApiTests
         Assert.Equal("指定声", payload.RootElement.GetProperty("voice_caption").GetString());
         Assert.Equal("環境口調", payload.RootElement.GetProperty("style_caption").GetString());
         Assert.Equal(0UL, payload.RootElement.GetProperty("seed").GetUInt64());
+        context.Response.Body.Position = 0;
+        var responseJson = await new StreamReader(context.Response.Body, Encoding.UTF8).ReadToEndAsync();
+        var response = JsonSerializer.Deserialize<SpeakResponse>(
+            responseJson, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        Assert.Equal("指定声", response!.VoiceCaption);
+        Assert.Equal("環境口調", response.StyleCaption);
+        Assert.Equal(0UL, response.Seed);
         using var logged = JsonDocument.Parse(Assert.Single(logs)["synthesis voice ".Length..]);
         Assert.Equal(0UL, logged.RootElement.GetProperty("seed").GetUInt64());
     }

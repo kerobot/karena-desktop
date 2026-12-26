@@ -93,7 +93,8 @@ internal sealed class EarListener(
 
         capture.StartRecording();
         ConsoleLog.Write("ear", "● Microphone active (16 kHz mono; audio is not saved).", ConsoleColor.Red);
-        var segmenter = new StreamingSpeechSegmenter(vad.SilenceFrames, vad.PaddingFrames);
+        var segmenter = new StreamingSpeechSegmenter(vad.SilenceFrames, vad.PaddingFrames,
+            speechThreshold: filterOptions.VadThreshold);
         var segmentStart = DateTimeOffset.MinValue;
         var muteGeneration = Volatile.Read(ref _muteGeneration);
         var fallbackKeys = hotkey.IsAvailable
@@ -180,7 +181,8 @@ internal sealed class EarListener(
         CancellationToken cancellationToken)
     {
         var segmentFinishedAt = Stopwatch.GetTimestamp();
-        ConsoleLog.Write("ear", $"VAD segment ended ({audio.Length / 16000.0:F2} s, {endReason}).",
+        ConsoleLog.Write("ear",
+            $"VAD segment ended ({audio.Length / 16000.0:F2} s; speech {speechSamples / 16000.0:F2} s; {endReason}).",
             ConsoleColor.Cyan);
         try
         {
@@ -204,7 +206,8 @@ internal sealed class EarListener(
                 _lastGuard.HistorySince == default || _disconnectedAt is null ||
                 !SpeechFilter.CanContinueAfterDisconnect(start, _disconnectedAt.Value, _lastGuard.ExpiresAt))
             {
-                ConsoleLog.Write("ear", "Dropped segment: mouth guard status is unknown or not expired.",
+                ConsoleLog.Write("ear",
+                    $"Dropped segment: mouth guard status is unknown or not expired; {SegmentDetails(audio.Length, speechSamples, null)}.",
                     ConsoleColor.Yellow);
                 return;
             }
@@ -212,14 +215,16 @@ internal sealed class EarListener(
 
         if (SpeechFilter.OverlapsGuard(start, end, _lastGuard))
         {
-            ConsoleLog.Write("ear", "Dropped segment: overlaps mouth playback guard or guard history is unavailable.",
+            ConsoleLog.Write("ear",
+                $"Dropped segment: overlaps mouth playback guard or guard history is unavailable; {SegmentDetails(audio.Length, speechSamples, null)}.",
                 ConsoleColor.Yellow);
             return;
         }
 
         if (SpeechFilter.IsTooShort(speechSamples, filterOptions.MinimumSpeechMs))
         {
-            ConsoleLog.Write("ear", $"Dropped segment: speech shorter than {filterOptions.MinimumSpeechMs} ms.",
+            ConsoleLog.Write("ear",
+                $"Dropped segment: speech shorter than {filterOptions.MinimumSpeechMs} ms; {SegmentDetails(audio.Length, speechSamples, null)}.",
                 ConsoleColor.Yellow);
             return;
         }
@@ -227,15 +232,20 @@ internal sealed class EarListener(
         var recognitionTimer = Stopwatch.StartNew();
         var transcript = new System.Text.StringBuilder();
         var noSpeech = false;
+        float? noSpeechProbability = null;
         try
         {
             await processor.ProcessWithUtf8HandlerAsync(audio.AsMemory(), result =>
             {
+                if (noSpeechProbability is null)
+                    noSpeechProbability = result.NoSpeechProbability;
+                else if (float.IsFinite(noSpeechProbability.Value) && !float.IsFinite(result.NoSpeechProbability))
+                    noSpeechProbability = result.NoSpeechProbability;
+                else if (float.IsFinite(noSpeechProbability.Value) && float.IsFinite(result.NoSpeechProbability))
+                    noSpeechProbability = Math.Max(noSpeechProbability.Value, result.NoSpeechProbability);
                 if (SpeechFilter.IsNoSpeech(result.NoSpeechProbability, filterOptions.NoSpeechThreshold))
                 {
                     noSpeech = true;
-                    ConsoleLog.Write("ear", $"Dropped segment: Whisper no-speech probability {result.NoSpeechProbability:F3}.",
-                        ConsoleColor.Yellow);
                 }
                 else
                 {
@@ -246,18 +256,34 @@ internal sealed class EarListener(
         catch (Exception exception) when (exception is not OperationCanceledException ||
             !cancellationToken.IsCancellationRequested)
         {
-            ConsoleLog.Write("ear", $"Dropped segment: Whisper recognition failed ({exception.GetType().Name}).",
+            ConsoleLog.Write("ear",
+                $"Dropped segment: Whisper recognition failed ({exception.GetType().Name}); {SegmentDetails(audio.Length, speechSamples, noSpeechProbability)}.",
                 ConsoleColor.Yellow);
             return;
         }
         recognitionTimer.Stop();
 
-        if (noSpeech) return;
+        if (noSpeech)
+        {
+            ConsoleLog.Write("ear",
+                $"Dropped segment: Whisper no-speech probability exceeded {filterOptions.NoSpeechThreshold:F2}; {SegmentDetails(audio.Length, speechSamples, noSpeechProbability)}.",
+                ConsoleColor.Yellow);
+            return;
+        }
         var text = transcript.ToString().Trim();
         if (string.IsNullOrWhiteSpace(text))
         {
-            ConsoleLog.Write("ear", $"No transcript; recognition {recognitionTimer.Elapsed.TotalMilliseconds:F0} ms.",
+            ConsoleLog.Write("ear",
+                $"No transcript; recognition {recognitionTimer.Elapsed.TotalMilliseconds:F0} ms; {SegmentDetails(audio.Length, speechSamples, noSpeechProbability)}.",
                 ConsoleColor.DarkCyan);
+            return;
+        }
+
+        if (SpeechFilter.IsShortWakeWordOnly(text, speechSamples, filterOptions.MinimumWakeOnlySpeechMs))
+        {
+            ConsoleLog.Write("ear",
+                $"Dropped segment: wake-word-only speech shorter than {filterOptions.MinimumWakeOnlySpeechMs} ms; {SegmentDetails(audio.Length, speechSamples, noSpeechProbability)}.",
+                ConsoleColor.Yellow);
             return;
         }
 
@@ -270,7 +296,9 @@ internal sealed class EarListener(
         };
         if (!_deduplicator.TryAccept(utterance))
         {
-            ConsoleLog.Write("ear", "Dropped stale or duplicate utterance.", ConsoleColor.Yellow);
+            ConsoleLog.Write("ear",
+                $"Dropped stale or duplicate utterance; {SegmentDetails(audio.Length, speechSamples, noSpeechProbability)}.",
+                ConsoleColor.Yellow);
             return;
         }
 
@@ -330,14 +358,24 @@ internal sealed class EarListener(
         _conversation.ResponseCompleted();
         var speechEndToPlayback = Math.Max(0,
             Stopwatch.GetElapsedTime(segmentFinishedAt).TotalMilliseconds - playback.PlaybackMs);
+        var voice = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            seed = playback.Seed,
+            voiceCaption = playback.VoiceCaption,
+            styleCaption = playback.StyleCaption
+        });
         ConsoleLog.Write("mouth",
-            $"synthesis {playback.SynthesisMs:F0} ms; playback {playback.PlaybackMs:F0} ms; guard active; id {response.Id}",
+            $"synthesis {playback.SynthesisMs:F0} ms; playback {playback.PlaybackMs:F0} ms; voice {voice}; guard active; id {response.Id}",
             ConsoleColor.Magenta);
         ConsoleLog.Write("total",
             $"speech end to playback start ~{Math.Max(0, speechEndToPlayback):F0} ms " +
             $"(recognition {recognitionTimer.Elapsed.TotalMilliseconds:F0} + response {responseTimer.Elapsed.TotalMilliseconds:F0} + synthesis {playback.SynthesisMs:F0})",
             ConsoleColor.White);
     }
+
+    private static string SegmentDetails(int audioSamples, int speechSamples, float? noSpeechProbability) =>
+        $"duration {audioSamples / 16000.0:F2} s; speech {speechSamples / 16000.0:F2} s; " +
+        $"no-speech {(noSpeechProbability.HasValue ? noSpeechProbability.Value.ToString("F3", System.Globalization.CultureInfo.InvariantCulture) : "n/a")}";
 
     private async Task MonitorPlaybackGuardAsync(MouthClient mouth, CancellationToken cancellationToken)
     {
@@ -398,6 +436,8 @@ public static class WakeWordDetector
 {
     public static bool ContainsWakeWord(string text) =>
         text.Contains("カレナ", StringComparison.OrdinalIgnoreCase);
+
+    public static bool IsWakeWordOnly(string text) => SpeechFilter.IsWakeWordOnly(text);
 }
 
 internal sealed class GlobalMuteHotkey : IDisposable

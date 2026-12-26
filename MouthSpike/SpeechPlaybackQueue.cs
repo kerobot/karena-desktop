@@ -73,16 +73,17 @@ public sealed class SpeechPlaybackQueue : IAsyncDisposable
             {
                 Log(speech, "synthesis started");
                 var synthesis = Stopwatch.StartNew();
-                var audio = await _ttsClient.SynthesizeAsync(speech.Text, speech.VoiceSettings).ConfigureAwait(false);
+                var synthesisResult = await _ttsClient.SynthesizeWithVoiceAsync(
+                    speech.Text, speech.VoiceSettings).ConfigureAwait(false);
                 synthesis.Stop();
                 Log(speech, $"synthesis completed in {synthesis.Elapsed.TotalMilliseconds:F0} ms");
-                var duration = _audioPlayer.GetDuration(audio);
+                var duration = _audioPlayer.GetDuration(synthesisResult.Audio);
                 _guard.BeginPlayback(duration, _guardTail);
                 Log(speech, "playback started");
                 var playback = Stopwatch.StartNew();
                 try
                 {
-                    await _audioPlayer.PlayAsync(audio).ConfigureAwait(false);
+                    await _audioPlayer.PlayAsync(synthesisResult.Audio).ConfigureAwait(false);
                 }
                 finally
                 {
@@ -91,7 +92,10 @@ public sealed class SpeechPlaybackQueue : IAsyncDisposable
                 playback.Stop();
                 Log(speech, $"playback completed in {playback.Elapsed.TotalMilliseconds:F0} ms");
                 speech.Completion.TrySetResult(new SpeechPlaybackTimings(
-                    synthesis.Elapsed.TotalMilliseconds, playback.Elapsed.TotalMilliseconds));
+                    synthesis.Elapsed.TotalMilliseconds, playback.Elapsed.TotalMilliseconds,
+                    synthesisResult.VoiceSettings.Seed ?? VoiceSettings.DefaultSeed,
+                    synthesisResult.VoiceSettings.VoiceCaption ?? VoiceSettings.DefaultVoiceCaption,
+                    synthesisResult.VoiceSettings.StyleCaption ?? VoiceSettings.DefaultStyleCaption));
             }
             catch (Exception exception)
             {
@@ -114,4 +118,9 @@ public sealed class SpeechPlaybackQueue : IAsyncDisposable
     }
 }
 
-public sealed record SpeechPlaybackTimings(double SynthesisMilliseconds, double PlaybackMilliseconds);
+public sealed record SpeechPlaybackTimings(
+    double SynthesisMilliseconds,
+    double PlaybackMilliseconds,
+    ulong Seed,
+    string VoiceCaption,
+    string StyleCaption);

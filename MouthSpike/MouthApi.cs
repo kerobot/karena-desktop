@@ -10,7 +10,8 @@ namespace MouthSpike;
 
 public sealed record SpeakRequest(Guid Id, DateTimeOffset Timestamp, string Text,
     string? VoiceCaption = null, string? StyleCaption = null, ulong? Seed = null, bool RandomSeed = false);
-public sealed record SpeakResponse(Guid Id, double SynthesisMs, double PlaybackMs);
+public sealed record SpeakResponse(
+    Guid Id, double SynthesisMs, double PlaybackMs, ulong Seed, string VoiceCaption, string StyleCaption);
 
 public static class MouthApi
 {
@@ -121,7 +122,8 @@ public sealed class MouthApiService
             if (context.RequestAborted.IsCancellationRequested)
                 return;
             await context.Response.WriteAsJsonAsync(
-                new SpeakResponse(request.Id, timings.SynthesisMilliseconds, timings.PlaybackMilliseconds),
+                new SpeakResponse(request.Id, timings.SynthesisMilliseconds, timings.PlaybackMilliseconds,
+                    timings.Seed, timings.VoiceCaption, timings.StyleCaption),
                 context.RequestAborted);
         }
         catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)

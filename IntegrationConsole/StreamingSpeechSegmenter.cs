@@ -7,7 +7,8 @@ public sealed class StreamingSpeechSegmenter
     private int _silence;
     private int _speechSamples;
 
-    public StreamingSpeechSegmenter(int silenceFrames, int paddingFrames, int maximumSpeechFrames = 1875)
+    public StreamingSpeechSegmenter(
+        int silenceFrames, int paddingFrames, int maximumSpeechFrames = 1875, float speechThreshold = 0.5f)
     {
         if (silenceFrames < 1)
             throw new ArgumentOutOfRangeException(nameof(silenceFrames));
@@ -15,14 +16,18 @@ public sealed class StreamingSpeechSegmenter
             throw new ArgumentOutOfRangeException(nameof(paddingFrames));
         if (maximumSpeechFrames < 1)
             throw new ArgumentOutOfRangeException(nameof(maximumSpeechFrames));
+        if (!float.IsFinite(speechThreshold) || speechThreshold is < 0 or > 1)
+            throw new ArgumentOutOfRangeException(nameof(speechThreshold));
         SilenceFrames = silenceFrames;
         PaddingFrames = paddingFrames;
         MaximumSpeechFrames = maximumSpeechFrames;
+        SpeechThreshold = speechThreshold;
     }
 
     public int SilenceFrames { get; }
     public int PaddingFrames { get; }
     public int MaximumSpeechFrames { get; }
+    public float SpeechThreshold { get; }
     public bool IsInSpeech => _speech is not null;
     public string? LastEndReason { get; private set; }
     public int LastSpeechSamples { get; private set; }
@@ -33,7 +38,7 @@ public sealed class StreamingSpeechSegmenter
         if (frame.IsEmpty)
             throw new ArgumentException("Audio frame cannot be empty.", nameof(frame));
 
-        if (probability >= 0.5f)
+        if (probability >= SpeechThreshold)
         {
             if (_speech is null)
                 _speech = _preRoll.ToList();

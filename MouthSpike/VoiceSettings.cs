@@ -11,4 +11,11 @@ public sealed record VoiceSettings(string? VoiceCaption = null, string? StyleCap
         (VoiceCaption is null || (!string.IsNullOrWhiteSpace(VoiceCaption) && VoiceCaption.Length <= 4096)) &&
         (StyleCaption is null || (!string.IsNullOrWhiteSpace(StyleCaption) && StyleCaption.Length <= 4096)) &&
         !(RandomSeed && Seed.HasValue);
+
+    public static ulong CreateRandomSeed()
+    {
+        var bytes = new byte[sizeof(ulong)];
+        Random.Shared.NextBytes(bytes);
+        return BitConverter.ToUInt64(bytes);
+    }
 }

@@ -10,7 +10,21 @@ public interface ITextToSpeechClient
     Task<byte[]> SynthesizeAsync(string text, CancellationToken cancellationToken = default);
     Task<byte[]> SynthesizeAsync(string text, VoiceSettings? settings, CancellationToken cancellationToken = default) =>
         SynthesizeAsync(text, cancellationToken);
+
+    async Task<SynthesizedSpeech> SynthesizeWithVoiceAsync(
+        string text, VoiceSettings? settings, CancellationToken cancellationToken = default)
+    {
+        var selected = settings ?? new VoiceSettings();
+        var seed = selected.RandomSeed ? VoiceSettings.CreateRandomSeed() : selected.Seed ?? VoiceSettings.DefaultSeed;
+        var audio = await SynthesizeAsync(text, settings, cancellationToken).ConfigureAwait(false);
+        return new SynthesizedSpeech(audio, new VoiceSettings(
+            selected.VoiceCaption ?? VoiceSettings.DefaultVoiceCaption,
+            selected.StyleCaption ?? VoiceSettings.DefaultStyleCaption,
+            seed));
+    }
 }
+
+public sealed record SynthesizedSpeech(byte[] Audio, VoiceSettings VoiceSettings);
 
 public sealed class IrodoriTtsClient : ITextToSpeechClient
 {
@@ -59,6 +73,10 @@ public sealed class IrodoriTtsClient : ITextToSpeechClient
 
     public async Task<byte[]> SynthesizeAsync(
         string text, VoiceSettings? settings, CancellationToken cancellationToken = default)
+        => (await SynthesizeWithVoiceAsync(text, settings, cancellationToken).ConfigureAwait(false)).Audio;
+
+    public async Task<SynthesizedSpeech> SynthesizeWithVoiceAsync(
+        string text, VoiceSettings? settings, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(text);
         if (settings is not null && !settings.IsValid())
@@ -67,11 +85,7 @@ public sealed class IrodoriTtsClient : ITextToSpeechClient
         var styleCaption = settings?.StyleCaption ?? _styleCaption;
         var seed = settings?.RandomSeed == true ? null : settings?.Seed ?? _seed;
         if (seed is null)
-        {
-            var bytes = new byte[sizeof(ulong)];
-            Random.Shared.NextBytes(bytes);
-            seed = BitConverter.ToUInt64(bytes);
-        }
+            seed = VoiceSettings.CreateRandomSeed();
         _log($"synthesis voice {JsonSerializer.Serialize(new { seed, voiceCaption, styleCaption })}");
 
         using var request = new HttpRequestMessage(HttpMethod.Post, _speechEndpoint)
@@ -99,7 +113,7 @@ public sealed class IrodoriTtsClient : ITextToSpeechClient
             throw new InvalidDataException("The TTS service returned an empty audio response.");
         }
 
-        return audio;
+        return new SynthesizedSpeech(audio, new VoiceSettings(voiceCaption, styleCaption, seed));
     }
 
     private static Uri EnsureTrailingSlash(Uri uri) =>

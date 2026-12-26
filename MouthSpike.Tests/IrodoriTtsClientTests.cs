@@ -107,11 +107,15 @@ public sealed class IrodoriTtsClientTests
         var client = new IrodoriTtsClient(httpClient, new Uri("http://127.0.0.1:9880"),
             "test-token", "test-model", seed: 42, log: logs.Add);
 
-        await client.SynthesizeAsync("hello", new VoiceSettings(RandomSeed: true));
+        var result = await client.SynthesizeWithVoiceAsync("hello", new VoiceSettings(RandomSeed: true));
 
         using var request = JsonDocument.Parse(handler.Body!);
         using var logged = JsonDocument.Parse(Assert.Single(logs)["synthesis voice ".Length..]);
         Assert.Equal(request.RootElement.GetProperty("seed").GetUInt64(), logged.RootElement.GetProperty("seed").GetUInt64());
+        Assert.Equal(logged.RootElement.GetProperty("seed").GetUInt64(), result.VoiceSettings.Seed);
+        Assert.Equal("hello", request.RootElement.GetProperty("input").GetString());
+        Assert.Equal(VoiceSettings.DefaultVoiceCaption, result.VoiceSettings.VoiceCaption);
+        Assert.Equal(VoiceSettings.DefaultStyleCaption, result.VoiceSettings.StyleCaption);
     }
 
     [Fact]

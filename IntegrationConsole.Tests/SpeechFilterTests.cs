@@ -13,12 +13,38 @@ public sealed class SpeechFilterTests
         Assert.Equal(rejected, SpeechFilter.IsTooShort(samples, 500));
 
     [Theory]
-    [InlineData(0.59f, false)]
-    [InlineData(0.6f, true)]
+    [InlineData(0.34f, false)]
+    [InlineData(0.35f, true)]
     [InlineData(0.99f, true)]
     [InlineData(float.NaN, true)]
     public void NoSpeech_RejectsProbabilityAtOrAboveThreshold(float probability, bool rejected) =>
-        Assert.Equal(rejected, SpeechFilter.IsNoSpeech(probability, 0.6f));
+        Assert.Equal(rejected, SpeechFilter.IsNoSpeech(probability, 0.35f));
+
+    [Theory]
+    [InlineData("カレナちゃん。", true)]
+    [InlineData("カレナ、カレナさん", true)]
+    [InlineData("カレナ、こんにちは", false)]
+    [InlineData("こんにちは", false)]
+    public void WakeWordOnly_IdentifiesWakeWordWithoutAdditionalSpeech(string text, bool expected) =>
+        Assert.Equal(expected, SpeechFilter.IsWakeWordOnly(text));
+
+    [Theory]
+    [InlineData("カレナちゃん。", 7999, true)]
+    [InlineData("カレナちゃん。", 14400, false)]
+    [InlineData("カレナ、こんにちは", 1000, false)]
+    public void ShortWakeWordOnly_RequiresLongerVoicedDuration(string text, int samples, bool rejected) =>
+        Assert.Equal(rejected, SpeechFilter.IsShortWakeWordOnly(text, samples, 900));
+
+    [Fact]
+    public void Segmenter_UsesConfiguredVadThreshold()
+    {
+        var segmenter = new StreamingSpeechSegmenter(silenceFrames: 1, paddingFrames: 0, speechThreshold: 0.7f);
+
+        Assert.Null(segmenter.AddFrame([1], probability: 0.69f));
+        Assert.False(segmenter.IsInSpeech);
+        Assert.Null(segmenter.AddFrame([2], probability: 0.7f));
+        Assert.True(segmenter.IsInSpeech);
+    }
 
     [Fact]
     public void GuardOverlap_RejectsSegmentsBeginningBeforeDuringAndEndingAfterGuard()
@@ -97,15 +123,19 @@ public sealed class SpeechFilterTests
     public void Options_DefaultAndValidateEnvironment()
     {
         var defaults = SpeechFilterOptions.FromEnvironment(_ => null);
-        Assert.Equal(500, defaults.MinimumSpeechMs);
-        Assert.Equal(0.6f, defaults.NoSpeechThreshold);
+        Assert.Equal(750, defaults.MinimumSpeechMs);
+        Assert.Equal(0.35f, defaults.NoSpeechThreshold);
+        Assert.Equal(0.65f, defaults.VadThreshold);
+        Assert.Equal(900, defaults.MinimumWakeOnlySpeechMs);
         var options = SpeechFilterOptions.FromEnvironment(name => name switch
         {
             "EAR_MIN_SPEECH_MS" => "700",
             "EAR_NO_SPEECH_THRESHOLD" => "0.8",
+            "EAR_VAD_THRESHOLD" => "0.75",
+            "EAR_MIN_WAKE_ONLY_SPEECH_MS" => "1100",
             _ => null
         });
-        Assert.Equal(new SpeechFilterOptions(700, 0.8f), options);
+        Assert.Equal(new SpeechFilterOptions(700, 0.8f, 0.75f, 1100), options);
         Assert.Throws<ArgumentException>(() => SpeechFilterOptions.FromEnvironment(_ => "NaN"));
     }
 }

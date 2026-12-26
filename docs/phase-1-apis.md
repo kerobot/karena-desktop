@@ -39,8 +39,10 @@ Authenticated JSON request, maximum 16 KiB:
 The body must contain a non-empty UUID, text of at most 4096 characters, and a timestamp within 60 seconds of server time. Optional `voiceCaption` and `styleCaption` must be nonempty and at most 4096 characters each. Optional `seed` is an unsigned 64-bit integer; `randomSeed: true` requests a newly generated seed and cannot be combined with `seed`. Per-request values override `IRODORI_TTS_VOICE_CAPTION`, `IRODORI_TTS_STYLE_CAPTION`, and `IRODORI_TTS_SEED`; the environment overrides the defaults (the captions listed in the README and seed 60). Set `IRODORI_TTS_SEED=random` for a new seed on every synthesis. The service logs the actual captions and seed passed to Irodori for every synthesis; do not include secrets in captions. The same ID is accepted at most once during that freshness window. The response waits for queued synthesis and playback to complete:
 
 ```json
-{"id":"4a3265f1-bfab-4d15-9c84-ed9f91e829ac","synthesisMs":420.5,"playbackMs":860.1}
+{"id":"4a3265f1-bfab-4d15-9c84-ed9f91e829ac","synthesisMs":420.5,"playbackMs":860.1,"seed":60,"voiceCaption":"女の子の声。","styleCaption":"明るく話す。"}
 ```
+
+The response contains the **resolved values actually used for synthesis** (including configured defaults and generated random seeds). The console displays these values as Unicode-escaped JSON in its `[mouth]` log line so captions remain legible even when a console decodes output using a legacy code page.
 
 Errors: `400` malformed, empty, or stale request; `401` authentication failure; `409` duplicate ID; `413` oversized request; `503` synthesis or playback failure. Status and speech responses are not cached. The service logs synthesis/playback transitions and the expiring speech guard, never tokens.
 
