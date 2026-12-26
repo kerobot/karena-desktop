@@ -19,6 +19,12 @@ if (apiMode is null)
     return 2;
 }
 
+var referenceAudioSetting = Environment.GetEnvironmentVariable("IRODORI_TTS_REFERENCE_AUDIO");
+var referenceAudio = string.Equals(referenceAudioSetting, "none", StringComparison.OrdinalIgnoreCase)
+    ? null
+    : referenceAudioSetting ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "karena-desktop", "reference.wav");
+
 if (args is ["--serve"])
 {
     if (!CommandLineOptions.TryParse(["server"], Environment.GetEnvironmentVariable, out var serveOptions, out var serveError))
@@ -52,7 +58,7 @@ if (args is ["--serve"])
         Environment.GetEnvironmentVariable("IRODORI_TTS_VOICE") ?? "default",
         serveOptions!.VoiceCaption, serveOptions.StyleCaption, serveOptions.Seed,
         message => Console.Error.WriteLine($"{DateTimeOffset.Now:HH:mm:ss.fff zzz} [mouth] {message}"),
-        apiMode.Value);
+        apiMode.Value, referenceAudio);
     serveTtsClient.LogConfiguration();
     await using var serveQueue = new SpeechPlaybackQueue(serveTtsClient, new NAudioWavePlayer(), serveGuard,
         guardTail, message => Console.Error.WriteLine($"{DateTimeOffset.Now:HH:mm:ss.fff zzz} [mouth] {message}"));
@@ -84,7 +90,8 @@ using var httpClient = new HttpClient();
 using var guard = new SpeechActivityGuard();
 var ttsClient = new IrodoriTtsClient(
     httpClient, new Uri(endpoint), token, model, voice,
-    options!.VoiceCaption, options.StyleCaption, options.Seed, apiMode: apiMode.Value);
+    options!.VoiceCaption, options.StyleCaption, options.Seed, apiMode: apiMode.Value,
+    referenceAudio: referenceAudio);
 ttsClient.LogConfiguration();
 await using var queue = new SpeechPlaybackQueue(ttsClient, new NAudioWavePlayer(), guard);
 foreach (var text in options.Texts)

@@ -45,11 +45,13 @@ public sealed class IrodoriTtsClient : ITextToSpeechClient
     private readonly ulong? _seed;
     private readonly IrodoriTtsApiMode _apiMode;
     private readonly Action<string> _log;
+    private readonly string? _referenceAudio;
 
     public IrodoriTtsClient(
         HttpClient httpClient, Uri baseAddress, string token, string? model, string voice = "default",
         string? voiceCaption = null, string? styleCaption = null, ulong? seed = VoiceSettings.DefaultSeed,
-        Action<string>? log = null, IrodoriTtsApiMode apiMode = IrodoriTtsApiMode.Native)
+        Action<string>? log = null, IrodoriTtsApiMode apiMode = IrodoriTtsApiMode.Native,
+        string? referenceAudio = null)
     {
         ArgumentNullException.ThrowIfNull(httpClient);
         ArgumentNullException.ThrowIfNull(baseAddress);
@@ -60,6 +62,10 @@ public sealed class IrodoriTtsClient : ITextToSpeechClient
         if (voiceCaption is not null) ArgumentException.ThrowIfNullOrWhiteSpace(voiceCaption);
         if (styleCaption is not null) ArgumentException.ThrowIfNullOrWhiteSpace(styleCaption);
         if (!Enum.IsDefined(apiMode)) throw new ArgumentOutOfRangeException(nameof(apiMode));
+        if (referenceAudio is not null &&
+            (!Path.IsPathFullyQualified(referenceAudio) || referenceAudio.StartsWith(@"\\", StringComparison.Ordinal) ||
+             referenceAudio.StartsWith("//", StringComparison.Ordinal)))
+            throw new ArgumentException("Reference audio must be an absolute local path.", nameof(referenceAudio));
 
         if (!baseAddress.IsAbsoluteUri || (baseAddress.Scheme != Uri.UriSchemeHttp && baseAddress.Scheme != Uri.UriSchemeHttps) || !baseAddress.IsLoopback)
         {
@@ -75,6 +81,7 @@ public sealed class IrodoriTtsClient : ITextToSpeechClient
         _styleCaption = styleCaption ?? VoiceSettings.DefaultStyleCaption;
         _seed = seed;
         _apiMode = apiMode;
+        _referenceAudio = referenceAudio;
         _log = log ?? Console.Error.WriteLine;
         Token = token;
     }
@@ -89,7 +96,8 @@ public sealed class IrodoriTtsClient : ITextToSpeechClient
             seedMode = _seed is null ? "random" : "fixed",
             seed = _seed,
             voiceCaption = _voiceCaption,
-            styleCaption = _styleCaption
+            styleCaption = _styleCaption,
+            referenceAudioConfigured = _referenceAudio is not null
         })}");
     }
 
@@ -112,18 +120,34 @@ public sealed class IrodoriTtsClient : ITextToSpeechClient
         var seed = settings?.RandomSeed == true ? null : settings?.Seed ?? _seed;
         if (seed is null)
             seed = VoiceSettings.CreateRandomSeed();
+        var referenceAudio = randomSeed ? null : _referenceAudio;
+        if (referenceAudio is not null)
+        {
+            if (_apiMode != IrodoriTtsApiMode.Native)
+            {
+                _log("Reference audio requires the native Irodori API.");
+                throw new InvalidOperationException("Reference audio requires the native Irodori API.");
+            }
+            if (!File.Exists(referenceAudio))
+            {
+                _log("The configured reference audio does not exist.");
+                throw new FileNotFoundException("The configured reference audio does not exist.", referenceAudio);
+            }
+            voiceCaption = null;
+        }
         _log($"synthesis voice {JsonSerializer.Serialize(new
         {
             apiMode = _apiMode == IrodoriTtsApiMode.Native ? "native" : "openai-compatible",
             seedMode = randomSeed ? "random" : "fixed",
             seed,
             voiceCaption,
-            styleCaption
+            styleCaption,
+            referenceAudio = referenceAudio is not null
         })}");
 
         using var request = new HttpRequestMessage(HttpMethod.Post, _speechEndpoint)
         {
-            Content = JsonContent.Create(CreatePayload(text, voiceCaption, styleCaption, seed.Value),
+            Content = JsonContent.Create(CreatePayload(text, voiceCaption, styleCaption, seed.Value, referenceAudio),
                 options: new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull })
         };
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token);
@@ -138,10 +162,10 @@ public sealed class IrodoriTtsClient : ITextToSpeechClient
             throw new InvalidDataException("The TTS service returned an empty audio response.");
         }
 
-        return new SynthesizedSpeech(audio, new VoiceSettings(voiceCaption, styleCaption, seed));
+        return new SynthesizedSpeech(audio, new VoiceSettings(voiceCaption ?? "", styleCaption, seed));
     }
 
-    private object CreatePayload(string text, string voiceCaption, string styleCaption, ulong seed) =>
+    private object CreatePayload(string text, string? voiceCaption, string styleCaption, ulong seed, string? referenceAudio) =>
         _apiMode switch
         {
             IrodoriTtsApiMode.Native => new
@@ -150,6 +174,7 @@ public sealed class IrodoriTtsClient : ITextToSpeechClient
                 response_format = "wav",
                 voice_caption = voiceCaption,
                 style_caption = styleCaption,
+                reference_audio = referenceAudio,
                 seed
             },
             IrodoriTtsApiMode.OpenAiCompatible => new

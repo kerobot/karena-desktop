@@ -12,6 +12,51 @@ public sealed class MouthApiTests
     private const string Token = "test-only-api-token";
 
     [Fact]
+    public async Task Speak_FixedAndRandomRequestsSelectReferencePerUtterance()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            using var guard = new SpeechActivityGuard(_ => { });
+            using var handler = new RecordingHandler();
+            using var http = new HttpClient(handler);
+            var tts = new IrodoriTtsClient(http, new Uri("http://127.0.0.1:9880"),
+                "test-token", null, referenceAudio: path);
+            await using var queue = new SpeechPlaybackQueue(tts, new FakeAudioPlayer(), guard);
+            var service = new MouthApiService(queue, guard, Token);
+            var fixedRequest = NewContext(new SpeakRequest(Guid.NewGuid(), DateTimeOffset.UtcNow, "こんにちは",
+                VoiceSettings.DefaultVoiceCaption, VoiceSettings.DefaultStyleCaption, VoiceSettings.DefaultSeed));
+
+            await service.HandleSpeakAsync(fixedRequest);
+
+            Assert.Equal(StatusCodes.Status200OK, fixedRequest.Response.StatusCode);
+            using (var payload = JsonDocument.Parse(handler.Body!))
+            {
+                Assert.Equal(path, payload.RootElement.GetProperty("reference_audio").GetString());
+                Assert.False(payload.RootElement.TryGetProperty("voice_caption", out _));
+            }
+            fixedRequest.Response.Body.Position = 0;
+            var response = await JsonSerializer.DeserializeAsync<SpeakResponse>(
+                fixedRequest.Response.Body, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            Assert.Equal("", response!.VoiceCaption);
+
+            var randomRequest = NewContext(new SpeakRequest(Guid.NewGuid(), DateTimeOffset.UtcNow, "またね",
+                RandomSeed: true));
+            await service.HandleSpeakAsync(randomRequest);
+
+            Assert.Equal(StatusCodes.Status200OK, randomRequest.Response.StatusCode);
+            using var randomPayload = JsonDocument.Parse(handler.Body!);
+            Assert.False(randomPayload.RootElement.TryGetProperty("reference_audio", out _));
+            Assert.Equal(VoiceSettings.DefaultVoiceCaption,
+                randomPayload.RootElement.GetProperty("voice_caption").GetString());
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public async Task Speak_RequiresBearerToken()
     {
         using var guard = new SpeechActivityGuard(_ => { });
