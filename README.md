@@ -24,6 +24,8 @@
 
 CLIと口APIサーバーは同じ `IrodoriTtsClient`、ネイティブエンドポイント、payloadを使用し、統合コンソールは口APIを通じて同じ合成経路に到達します。各入口での優先順位は **CLI オプションまたは `/speak` リクエスト > MouthSpike 環境変数 > 固定既定値**です。環境変数は `IRODORI_TTS_VOICE_CAPTION`、`IRODORI_TTS_STYLE_CAPTION`、`IRODORI_TTS_SEED` を MouthSpike プロセスに設定します。seedを整数で指定すると固定され、`random` は合成ごとにランダムseedを生成します。API は `voiceCaption`、`styleCaption`、整数の `seed` または `randomSeed: true` を受け付けます。`randomSeed: true` と `seed` の同時指定はエラーです。`IRODORI_TTS_API_MODE` は全入口共通の経路設定で、未指定または `native` はネイティブAPI、`openai-compatible` は旧APIを選びます。起動時の `TTS configuration` と各合成の `synthesis voice` ログにAPIモード、`fixed` / `random` モード、caption、seedをUnicodeエスケープしたJSONで表示します。
 
+統合コンソールは既定で `fixed` モードとなり、承認済みのvoice/style captionとseedをリクエストへ明示して送ります。声探しを行う場合は `--voice-mode random` または `INTEGRATION_VOICE_MODE=random` を指定します。コマンドライン指定は環境変数より優先されます。ランダムモードでもcaptionは維持し、mouth APIが各発話のseedを生成して応答します。起動時に現在のモードを表示し、stderrにはUnicodeエスケープした実際の `/speak` JSONボディ（tokenを含まない）を診断用に出力します。応答後の `[mouth]` 行にはモードと実際に使用されたseed・captionが表示されます。
+
 合成ごとに実際に送った caption と seed を口のログに出します。声探しでは `--seed random` または `IRODORI_TTS_SEED=random` を指定します。気に入った声のseedを記録し、`IRODORI_TTS_SEED`、CLIの `--seed`、またはAPIの `seed` に整数で指定して固定できます。同じseedでも文章・モデル・サーバー環境が異なると完全に同じ音声になるとは限りません。captionはログに表示されるため、秘密情報を含めないでください。
 
 統合コンソールの `[mouth]` 再生ログにも、口APIが返す実際の seed と caption をJSONで表示します。日本語captionはログ上では `\uXXXX` にエスケープされますが、JSONとして読み取ると元の文字列に戻ります。

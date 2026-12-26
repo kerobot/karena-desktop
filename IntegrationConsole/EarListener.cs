@@ -360,6 +360,7 @@ internal sealed class EarListener(
             Stopwatch.GetElapsedTime(segmentFinishedAt).TotalMilliseconds - playback.PlaybackMs);
         var voice = System.Text.Json.JsonSerializer.Serialize(new
         {
+            mode = mouth.VoiceMode.ToString().ToLowerInvariant(),
             seed = playback.Seed,
             voiceCaption = playback.VoiceCaption,
             styleCaption = playback.StyleCaption

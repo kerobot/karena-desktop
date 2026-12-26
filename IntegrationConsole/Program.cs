@@ -6,15 +6,33 @@ var utf8 = new UTF8Encoding(false);
 Console.InputEncoding = utf8;
 Console.OutputEncoding = utf8;
 Console.SetError(new StreamWriter(Console.OpenStandardError(), utf8) { AutoFlush = true });
-var arguments = args.ToHashSet(StringComparer.Ordinal);
-if (args.Any(argument => argument is not ("--bridge" or "--capture-eye")) ||
-    (arguments.Contains("--bridge") && arguments.Contains("--capture-eye")) || arguments.Count != args.Length)
+var bridgeMode = false;
+var captureEye = false;
+var voiceModeText = Environment.GetEnvironmentVariable("INTEGRATION_VOICE_MODE") ?? "fixed";
+for (var index = 0; index < args.Length; index++)
 {
-    Console.Error.WriteLine("Usage: IntegrationConsole [--bridge] | --capture-eye");
+    switch (args[index])
+    {
+        case "--bridge" when !bridgeMode: bridgeMode = true; break;
+        case "--capture-eye" when !captureEye: captureEye = true; break;
+        case "--voice-mode" when index + 1 < args.Length:
+            voiceModeText = args[++index];
+            break;
+        default:
+            Console.Error.WriteLine("Usage: IntegrationConsole [--bridge] [--voice-mode fixed|random] | --capture-eye");
+            return 2;
+    }
+}
+
+if (!Enum.TryParse<ConsoleVoiceMode>(voiceModeText, ignoreCase: true, out var voiceMode) ||
+    !Enum.IsDefined(voiceMode) || (bridgeMode && captureEye))
+{
+    Console.Error.WriteLine("Voice mode must be 'fixed' or 'random'.");
+    Console.Error.WriteLine("Usage: IntegrationConsole [--bridge] [--voice-mode fixed|random] | --capture-eye");
     return 2;
 }
 
-if (arguments.Contains("--capture-eye"))
+if (captureEye)
 {
     var eyeToken = Environment.GetEnvironmentVariable("EYE_SPIKE_TOKEN");
     if (string.IsNullOrWhiteSpace(eyeToken))
@@ -44,7 +62,7 @@ if (string.IsNullOrWhiteSpace(mouthToken) || string.IsNullOrWhiteSpace(earToken)
     string.IsNullOrWhiteSpace(whisperModel))
 {
     Console.Error.WriteLine("Set EAR_SPIKE_API_TOKEN, MOUTH_SPIKE_API_TOKEN, SILERO_VAD_MODEL, and WHISPER_MODEL.");
-    Console.Error.WriteLine("Usage: IntegrationConsole [--bridge] | --capture-eye");
+    Console.Error.WriteLine("Usage: IntegrationConsole [--bridge] [--voice-mode fixed|random] | --capture-eye");
     return 2;
 }
 
@@ -61,7 +79,9 @@ catch (ArgumentException exception)
     Console.Error.WriteLine(exception.Message);
     return 2;
 }
-using var mouth = new MouthClient(mouthToken, new Uri(mouthUrl));
+using var mouth = new MouthClient(mouthToken, new Uri(mouthUrl), voiceMode: voiceMode);
+ConsoleLog.Write("voice", $"Voice mode: {voiceMode.ToString().ToLowerInvariant()}.",
+    voiceMode == ConsoleVoiceMode.Fixed ? ConsoleColor.Green : ConsoleColor.Yellow);
 using var shutdown = new CancellationTokenSource();
 Console.CancelKeyPress += (_, eventArgs) =>
 {
@@ -80,7 +100,7 @@ catch (Exception exception)
     return 1;
 }
 
-if (!arguments.Contains("--bridge"))
+if (!bridgeMode)
 {
     var listener = new EarListener(vadModel, whisperModel, mouth, new EchoResponseGenerator(),
         utterance => earEvents.Publish(utterance), filterOptions, conversationDuration, bridgeMode: false);
