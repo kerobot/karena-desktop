@@ -1,6 +1,6 @@
-# ブリッジプロトコル（Phase 0）
+# ブリッジプロトコル（Phase 2）
 
-PC と VM 間の常時 SSH 接続上で NDJSON を送る。SSH の認証・ホスト鍵検証、接続の確立・監視・再接続、送受信先のアプリケーションは呼び出し側の責任であり、このライブラリには含まれない。SSH の標準出力はプロトコル専用にし、ログは別経路に送る。
+PC の `IntegrationConsole --bridge` は OpenSSH を子プロセスとして起動し、鍵認証・厳格なホスト鍵検証を有効にして固定 VM へ接続する。プロセス標準入出力は NDJSON 専用、SSH 診断出力はプロトコルと混ぜない。VM の `BridgeHost` は SSH 接続ごとに起動し、stdin の発話を既定の Muse フックへ逐次渡して、フックの返事を同じ接続の stdout へ返す。接続監視と再接続は PC 側（生存確認、3秒～60秒の指数バックオフ）、フック呼び出しは VM 側の `BridgeHost` が担う。フックは2分で打ち切り、SSH keepalive は応答が45秒途絶えると接続を閉じる。
 
 ## フォーマット
 
@@ -28,9 +28,9 @@ UTF-8（BOM なし）で、1 行に JSON オブジェクト 1 個を送る。送
 
 同じ端点の全インスタンスは、削除・置換されない同一のロックファイルパスを `BridgeSession` に指定する。保持中の別インスタンスは `IOException` で開始に失敗する。PC と VM はそれぞれローカルなロックを使う。共有ディレクトリで異なるパスや削除・置換されたファイルを使うと排他は保証されない。ロックファイルへのアクセスを実行ユーザーに制限すること。
 
-## 利用方法
+## 実装
 
-`Bridge/Bridge.csproj` を参照する。確立済み SSH の受信バイトストリームと送信バイトストリームを `Utf8LineTransport` に渡し、PC 側では受信方向を `mouth`、VM 側では `ear` に設定する。`SendAsync` は逆方向のみを送信し、`ReceiveAsync` は不正・期限切れ・重複行を読み飛ばして次の発話を返す。EOF では `null` を返す。
+`Bridge/Bridge.csproj` を参照する。確立済み接続の受信バイトストリームと送信バイトストリームを `Utf8LineTransport` に渡し、PC 側では受信方向を `mouth`、VM 側では `ear` に設定する。`SendAsync` は逆方向のみを送信し、`ReceiveAsync` は不正・期限切れ・重複行を読み飛ばして次の発話を返す。EOF では `null` を返す。`BridgeEndpoint.RunAsync` は受理した発話を1件ずつフックに渡し、同じ ID の返事を送る。VM 側フックは発話 JSON 1行を stdin から受け取り、`{"text":"音声向けの短い返事"}` の JSON を stdout に1個だけ出力する。stderr はログ用で、終了コード0以外や不正応答は接続エラーになる。
 
 ```csharp
 using Bridge;
@@ -49,3 +49,5 @@ var reply = await session.ReceiveAsync(cancellationToken);
 ```sh
 dotnet test Bridge.Tests/Bridge.Tests.csproj -c Release
 ```
+
+PC・VM の具体的な設定、鍵とホスト鍵の管理、フック接続方法は [README の Phase 2 手順](../README.md#phase-2-ssh-ブリッジ) を参照する。

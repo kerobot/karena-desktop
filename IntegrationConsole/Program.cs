@@ -119,12 +119,21 @@ if (!bridgeMode)
 var lockPath = Environment.GetEnvironmentVariable("BRIDGE_LOCK_PATH") ??
     Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "KarenaDesktop", "bridge.lock");
-Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(lockPath))!);
-using var transport = new Utf8LineTransport(Console.OpenStandardInput(), Console.OpenStandardOutput());
+SshBridgeOptions sshOptions;
 try
 {
-    using var session = new BridgeSession(lockPath, transport, incomingDirection: "mouth");
-    var listener = new EarListener(vadModel, whisperModel, mouth, new BridgeResponseGenerator(session),
+    sshOptions = SshBridgeOptions.FromEnvironment(Environment.GetEnvironmentVariable);
+}
+catch (ArgumentException exception)
+{
+    Console.Error.WriteLine(exception.Message);
+    return 2;
+}
+
+try
+{
+    using var bridge = new SshBridgeResponseGenerator(sshOptions, lockPath);
+    var listener = new EarListener(vadModel, whisperModel, mouth, bridge,
         utterance => earEvents.Publish(utterance), filterOptions, conversationDuration, bridgeMode: true);
     await listener.RunAsync(shutdown.Token);
     return 0;

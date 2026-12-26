@@ -27,7 +27,10 @@ public sealed class BridgeResponseGenerator(BridgeSession session) : IResponseGe
     public async Task<Utterance> GenerateAsync(Utterance incoming, CancellationToken cancellationToken)
     {
         await session.SendAsync(incoming, cancellationToken);
-        return await session.ReceiveAsync(cancellationToken)
+        var response = await session.ReceiveAsync(cancellationToken)
             ?? throw new EndOfStreamException("The bridge closed before returning a response.");
+        if (response.Id != incoming.Id)
+            throw new InvalidDataException("The bridge returned a mismatched utterance ID.");
+        return response;
     }
 }

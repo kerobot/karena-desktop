@@ -2,9 +2,9 @@
 
 ## Phase 1: 統合コンソール
 
-`IntegrationConsole` は Windows の既定マイクを 16 kHz モノラルで常時取得し、Silero VAD の無音区切り、Whisper の日本語認識、ウェイクワード「カレナ」判定、応答、口 API 再生までを色分け・時刻付きログで表示します。音声はファイルに保存しません。認識イベントは Bridge 互換 NDJSON として標準出力へ出し、ログは標準エラーへ出します。エコー応答が既定で、`--bridge` で標準入出力上の `BridgeSession` に差し替えられます。橋の SSH 接続・ホスト鍵検証は呼び出し側で設定してください。
+`IntegrationConsole` は Windows の既定マイクを 16 kHz モノラルで常時取得し、Silero VAD の無音区切り、Whisper の日本語認識、ウェイクワード「カレナ」判定、応答、口 API 再生までを色分け・時刻付きログで表示します。音声はファイルに保存しません。認識イベントは Bridge 互換 NDJSON としてログ用 API に出し、通常モードでは標準出力、橋モードでは標準エラーへ診断ログを分離します。エコー応答が既定で、`--bridge` では鍵認証・ホスト鍵検証済みの SSH 接続を起動し、VM の `BridgeHost` へ接続します。
 
-各コンソールアプリは入出力を BOM なし UTF-8 に設定します。合成時の caption などログ中の JSON は、文字化けを避けるため日本語を `\uXXXX` にエスケープして表示します（JSON として読み取れば元に戻せます）。認識テキストなど JSON 以外のログは対象外です。PowerShell 側でそれらが文字化けする場合は、起動前に `[Console]::OutputEncoding = [Text.Encoding]::UTF8` を実行してください。橋モードの NDJSON は UTF-8 バイト列で標準出力へ書き、診断ログは標準エラーへ分離します。
+各コンソールアプリは入出力を BOM なし UTF-8 に設定します。合成時の caption などログ中の JSON は、文字化けを避けるため日本語を `\uXXXX` にエスケープして表示します（JSON として読み取れば元に戻せます）。認識テキストなど JSON 以外のログは対象外です。PowerShell 側でそれらが文字化けする場合は、起動前に `[Console]::OutputEncoding = [Text.Encoding]::UTF8` を実行してください。SSH 子プロセスの標準入力・出力は NDJSON 専用で、診断出力は破棄し、トークンや発話内容を SSH ログに記録しません。
 
 ### 起動
 
@@ -14,7 +14,29 @@
 4. `dotnet run --project IntegrationConsole -c Release` を実行します。マイク使用中は赤い表示が出ます。`Ctrl+Shift+F9` でグローバルミュートを切り替えます。ホットキー登録に失敗した場合は、コンソールにフォーカスして `M` を押します。Ctrl+C で終了します。
 5. 目を単発取得する場合は、別コンソールで `dotnet run --project IntegrationConsole -c Release -- --capture-eye` を実行します。ログには解像度と遅延のみを出し、画像を表示・保存しません。
 
-区間ログには VAD 終了、認識時間、ウェイクワード、橋の往復時間と両端の発話 ID、TTS 合成・再生、発話終了から再生開始までの概算レイテンシが含まれます。サービス仕様、HTTP エラー、NDJSON の詳細は [`docs/phase-1-apis.md`](docs/phase-1-apis.md) を参照してください。橋モードでは標準出力・入力を SSH トランスポートに接続し、診断ログは標準エラーへ分離します。
+区間ログには VAD 終了、認識時間、ウェイクワード、橋の往復時間と両端の発話 ID、TTS 合成・再生、発話終了から再生開始までの概算レイテンシが含まれます。サービス仕様、HTTP エラー、NDJSON の詳細は [`docs/phase-1-apis.md`](docs/phase-1-apis.md) を参照してください。SSH と VM 側受け口の初期設定、Muse フック仕様、切断時の挙動は「Phase 2: SSH ブリッジ」を参照してください。
+
+### Phase 2: SSH ブリッジ
+
+VM には `BridgeHost` を配置し、SSH の標準入力・出力だけで PC と NDJSON を送受信します。VM 側では `MUSE_BRIDGE_HOOK` に設定した Muse アダプターを、発話ごとに1件ずつ起動します。アダプターは stdin から発話 JSON を1行読み、stdout に `{"text":"音声向けの短い返事"}` を1個だけ出力します。診断ログは stderr へ出してください。ホストは一度に1発話を処理し、返事の順序を保ちます。Muse のチャットに詳細を残し、音声は短く要約する判断はアダプター側で行います。
+
+#### VM の準備
+
+1. `dotnet publish BridgeHost/BridgeHost.csproj -c Release -r linux-x64 --self-contained false -o ./publish/bridgehost` で発行し、成果物を VM の `/opt/karena-desktop/bridge/` へ配置します。VM に対応する .NET 10 runtime を用意します。
+2. VM 上に root 所有・非書き込み可能な `/usr/local/libexec/karena-bridge` ラッパーを作り、`MUSE_BRIDGE_HOOK` を信頼済み Muse アダプターの絶対パスに設定してから `exec dotnet /opt/karena-desktop/bridge/BridgeHost.dll` を実行します。秘密情報はフック実行環境の外部シークレットストアで管理し、SSH 環境変数転送やリポジトリには置きません。フックは実行権限・通信先・秘密情報へのアクセスを確認します。
+3. VM の `~/.ssh/authorized_keys` には PC の専用公開鍵だけを、`no-port-forwarding,no-agent-forwarding,no-X11-forwarding,no-pty,command="/usr/local/libexec/karena-bridge"` 制限付きで登録します。専用ユーザーに必要最小限の権限を与え、BridgeHost とフックへの書き込みを許可しないでください。BridgeHost は `127.0.0.1` 以外へ待ち受けず、HTTP サービスも公開しません。SSH の標準出力はプロトコル専用です。
+
+#### PC の準備と起動
+
+1. PC 専用の SSH 鍵を作成して秘密鍵を OS のユーザー専用領域に保管し、VM の公開ホスト鍵を**信頼できる別経路で照合**して専用 `known_hosts` ファイルへ登録します。初回接続時の自動受諾は使いません。
+2. `BRIDGE_SSH_HOST` に固定した VM の DNS 名または SSH config alias、`BRIDGE_SSH_KEY` に秘密鍵の絶対パス、`BRIDGE_SSH_KNOWN_HOSTS` に専用 known_hosts の絶対パスを設定します。例: `vm-bridge`、`C:\Users\<user>\.ssh\karena_bridge`、`C:\Users\<user>\.ssh\karena_known_hosts`。alias を使う場合は SSH config で `HostName`、専用 `User`、`Port` を明示し、known_hosts には `BRIDGE_SSH_HOST` と同じ名前で照合済みホスト鍵を登録してください。OpenSSH `ssh` が PATH 上に必要です。
+3. 環境変数とモデル、MouthSpike を設定した後、`dotnet run --project IntegrationConsole -c Release -- --bridge` を実行します。SSH は `BatchMode`・公開鍵認証のみ・`StrictHostKeyChecking=yes`・指定 known_hosts で起動し、固定コマンド `dotnet /opt/karena-desktop/bridge/BridgeHost.dll` を実行します。ホスト鍵が未登録または変更された場合は接続を拒否します。パスフレーズ付き鍵は事前に OS の ssh-agent へ登録します。秘密鍵や token の値をコマンドライン、リポジトリ、ログへ書かないでください。
+
+PC・VM の両端でロックファイルにより BridgeHost / BridgeSession の二重起動を拒否します。SSH は生存確認を行い、切断時は3秒から最長60秒までの指数バックオフで再接続します。認証・ホスト鍵エラー時も再試行するため、設定を修正した後は次の接続で復帰します。その処理中の発話は再送せず失敗として破棄します。切断前に VM で処理が完了して返事だけ失われた場合、その返事は再生されないことがありますが、同じ発話を再送して二重に返答することはありません。NDJSON の発話ID重複排除と受信時刻からの60秒鮮度制限はセッション内で適用されます。VM/PC の時計を同期してください。Muse フックは2分でタイムアウトし、その接続で返事を待っている発話は失敗として破棄します。再起動をまたぐ永続的な重複排除は保証しません。
+
+#### 検証
+
+実機なしのテストは `dotnet test Bridge.Tests/Bridge.Tests.csproj -c Release` と `dotnet test IntegrationConsole.Tests/IntegrationConsole.Tests.csproj -c Release` で行えます。VM 接続テストは Windows PC と VM 上の SSH、Muse フックが必要です。まず短いテスト発話を行い、PC の bridge 往復時間と mouth 再生ログを確認します。接続中に SSH を切り、処理中の返事が再生されないこと、新しい発話で再接続すること、同一発話を重複送信してもフックが一度だけ呼ばれることを確認してください。ホスト鍵不一致・鍵なし・60秒超の入力は拒否されることを確認し、音声や画像が保存されていないことも検証します。
 
 ### 会話モードと声の調整
 
