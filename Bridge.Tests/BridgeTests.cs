@@ -24,6 +24,8 @@ public sealed class BridgeTests : IDisposable
         var bytes = wire.ToArray();
         Assert.Equal(1, bytes.Count(b => b == (byte)'\n'));
         Assert.False(bytes.AsSpan().StartsWith(Encoding.UTF8.Preamble));
+        Assert.All(bytes, value => Assert.InRange(value, (byte)0, (byte)127));
+        Assert.Contains(@"\u30AB\u30EC\u30CA", Encoding.UTF8.GetString(bytes));
 
         using var receiverTransport = new Utf8LineTransport(new MemoryStream(bytes), Stream.Null);
         using var receiver = new BridgeSession(Path.Combine(_directory, "receiver.lock"), receiverTransport, "ear", new Clock(Now));

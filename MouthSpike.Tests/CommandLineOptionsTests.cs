@@ -68,4 +68,16 @@ public sealed class CommandLineOptionsTests
         Assert.False(CommandLineOptions.TryParse(
             ["hello"], name => name == "IRODORI_TTS_SEED" ? "-1" : null, out _, out _));
     }
+
+    [Fact]
+    public void TryParse_DefaultsToFixedSeedAndSupportsRandomDiscovery()
+    {
+        Assert.True(CommandLineOptions.TryParse(["hello"], _ => null, out var defaults, out _));
+        Assert.Equal(VoiceSettings.DefaultSeed, defaults!.Seed);
+        Assert.True(CommandLineOptions.TryParse(["--seed", "random", "hello"], _ => null, out var random, out _));
+        Assert.Null(random!.Seed);
+        Assert.True(CommandLineOptions.TryParse(["hello"], name =>
+            name == "IRODORI_TTS_SEED" ? "random" : null, out var environment, out _));
+        Assert.Null(environment!.Seed);
+    }
 }

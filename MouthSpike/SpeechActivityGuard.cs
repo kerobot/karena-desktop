@@ -7,13 +7,18 @@ public sealed class SpeechActivityGuard : IDisposable
     private readonly TimeProvider _timeProvider;
     private readonly ITimer _timer;
     private DateTimeOffset _expiresAt;
+    private readonly List<GuardInterval> _intervals = [];
+    private DateTimeOffset _historySince;
     private bool _active;
+    private bool _playing;
+    private TimeSpan _playbackTail;
     private bool _disposed;
 
     public SpeechActivityGuard(Action<string>? log = null, TimeProvider? timeProvider = null)
     {
         _log = log ?? Console.WriteLine;
         _timeProvider = timeProvider ?? TimeProvider.System;
+        _historySince = _timeProvider.GetUtcNow();
         _timer = _timeProvider.CreateTimer(OnTimer, null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
     }
 
@@ -56,16 +61,75 @@ public sealed class SpeechActivityGuard : IDisposable
 
             if (_active)
             {
+                UpdateCurrentInterval();
                 _log($"speech guard extended; expires at {_expiresAt:O}");
             }
             else
             {
                 _active = true;
+                _intervals.Add(new GuardInterval(now, _expiresAt));
                 _log($"speech guard entered; expires at {_expiresAt:O}");
             }
 
             _timer.Change(_expiresAt - now, Timeout.InfiniteTimeSpan);
         }
+    }
+
+    public void BeginPlayback(TimeSpan duration, TimeSpan tail)
+    {
+        if (tail < TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(tail));
+        lock (_sync)
+        {
+            if (_playing) throw new InvalidOperationException("Playback is already active.");
+            Extend(duration + tail);
+            _playing = true;
+            _playbackTail = tail;
+        }
+    }
+
+    public void EndPlayback()
+    {
+        lock (_sync)
+        {
+            if (!_playing) throw new InvalidOperationException("Playback is not active.");
+            _playing = false;
+            EnsurePlaybackExpiry(_timeProvider.GetUtcNow());
+        }
+    }
+
+    public GuardSnapshot Snapshot()
+    {
+        lock (_sync)
+        {
+            var now = _timeProvider.GetUtcNow();
+            if (_playing) EnsurePlaybackExpiry(now);
+            ExpireIfNeeded(now);
+            while (_intervals.Count > 0 &&
+                (_intervals.Count > 4096 || _intervals[0].End < now - TimeSpan.FromMinutes(2)))
+            {
+                _historySince = _intervals[0].End;
+                _intervals.RemoveAt(0);
+            }
+            return new GuardSnapshot(_active, _expiresAt, _historySince, _intervals.ToArray());
+        }
+    }
+
+    private void EnsurePlaybackExpiry(DateTimeOffset now)
+    {
+        var minimum = now + _playbackTail;
+        if (minimum > _expiresAt)
+        {
+            _expiresAt = minimum;
+            UpdateCurrentInterval();
+        }
+        if (_active)
+            _timer.Change(_expiresAt > now ? _expiresAt - now : TimeSpan.Zero, Timeout.InfiniteTimeSpan);
+    }
+
+    private void UpdateCurrentInterval()
+    {
+        if (_intervals.Count > 0)
+            _intervals[^1] = _intervals[^1] with { End = _expiresAt };
     }
 
     public void Dispose()
@@ -97,6 +161,13 @@ public sealed class SpeechActivityGuard : IDisposable
             }
 
             var now = _timeProvider.GetUtcNow();
+            if (_playing)
+            {
+                EnsurePlaybackExpiry(now);
+                if (_expiresAt <= now)
+                    _timer.Change(TimeSpan.FromSeconds(1), Timeout.InfiniteTimeSpan);
+                return;
+            }
             if (now < _expiresAt)
             {
                 _timer.Change(_expiresAt - now, Timeout.InfiniteTimeSpan);
@@ -111,6 +182,12 @@ public sealed class SpeechActivityGuard : IDisposable
 
     private void ExpireIfNeeded(DateTimeOffset now)
     {
+        if (_playing)
+        {
+            EnsurePlaybackExpiry(now);
+            return;
+        }
+
         if (_active && now >= _expiresAt)
         {
             _active = false;
@@ -118,3 +195,7 @@ public sealed class SpeechActivityGuard : IDisposable
         }
     }
 }
+
+public sealed record GuardInterval(DateTimeOffset Start, DateTimeOffset End);
+public sealed record GuardSnapshot(bool IsSpeaking, DateTimeOffset ExpiresAt,
+    DateTimeOffset HistorySince, GuardInterval[] Intervals);

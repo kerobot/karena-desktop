@@ -6,6 +6,40 @@ namespace MouthSpike.Tests;
 public sealed class SpeechPlaybackQueueTests
 {
     [Fact]
+    public async Task PlaybackOverrun_RemainsGuardedUntilAfterActualCompletion()
+    {
+        var clock = new ManualClock();
+        using var guard = new SpeechActivityGuard(_ => { }, clock);
+        var player = new BlockingAudioPlayer();
+        await using var queue = new SpeechPlaybackQueue(
+            new FakeTtsClient(), player, guard, TimeSpan.FromSeconds(1.5));
+
+        var speech = queue.EnqueueAsync("first");
+        await player.FirstPlayStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        clock.Advance(TimeSpan.FromSeconds(10));
+        Assert.True(guard.IsSpeaking);
+        player.ReleaseFirstPlay.TrySetResult();
+        await speech.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(guard.ExpiresAt >= clock.GetUtcNow().AddSeconds(1.5));
+        clock.Advance(TimeSpan.FromSeconds(2));
+        Assert.False(guard.IsSpeaking);
+    }
+
+    [Fact]
+    public async Task FailedPlayback_StillAppliesTail()
+    {
+        var clock = new ManualClock();
+        using var guard = new SpeechActivityGuard(_ => { }, clock);
+        await using var queue = new SpeechPlaybackQueue(
+            new FakeTtsClient(), new FailingAudioPlayer(), guard, TimeSpan.FromSeconds(1.5));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => queue.EnqueueAsync("first"));
+
+        Assert.True(guard.IsSpeaking);
+        Assert.True(guard.ExpiresAt >= clock.GetUtcNow().AddSeconds(1.5));
+    }
+
+    [Fact]
     public async Task EnqueueAsync_PlaysEverySpeechInOrderWithoutOverlapping()
     {
         var tts = new FakeTtsClient();
@@ -37,6 +71,20 @@ public sealed class SpeechPlaybackQueueTests
             Synthesized.Add(text);
             return Task.FromResult(new byte[] { 1, 2, 3 });
         }
+    }
+
+    private sealed class ManualClock : TimeProvider
+    {
+        private DateTimeOffset _now = DateTimeOffset.UtcNow;
+        public override DateTimeOffset GetUtcNow() => _now;
+        public void Advance(TimeSpan duration) => _now += duration;
+    }
+
+    private sealed class FailingAudioPlayer : IAudioPlayer
+    {
+        public TimeSpan GetDuration(ReadOnlyMemory<byte> wavAudio) => TimeSpan.FromMilliseconds(100);
+        public Task PlayAsync(ReadOnlyMemory<byte> wavAudio, CancellationToken cancellationToken = default) =>
+            Task.FromException(new InvalidOperationException("Playback failed."));
     }
 
     private sealed class BlockingAudioPlayer : IAudioPlayer

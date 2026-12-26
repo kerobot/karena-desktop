@@ -1,5 +1,66 @@
 # Phase 0: 耳スパイク
 
+## Phase 1: 統合コンソール
+
+`IntegrationConsole` は Windows の既定マイクを 16 kHz モノラルで常時取得し、Silero VAD の無音区切り、Whisper の日本語認識、ウェイクワード「カレナ」判定、応答、口 API 再生までを色分け・時刻付きログで表示します。音声はファイルに保存しません。認識イベントは Bridge 互換 NDJSON として標準出力へ出し、ログは標準エラーへ出します。エコー応答が既定で、`--bridge` で標準入出力上の `BridgeSession` に差し替えられます。橋の SSH 接続・ホスト鍵検証は呼び出し側で設定してください。
+
+各コンソールアプリは入出力を BOM なし UTF-8 に設定します。合成時の caption などログ中の JSON は、文字化けを避けるため日本語を `\uXXXX` にエスケープして表示します（JSON として読み取れば元に戻せます）。認識テキストなど JSON 以外のログは対象外です。PowerShell 側でそれらが文字化けする場合は、起動前に `[Console]::OutputEncoding = [Text.Encoding]::UTF8` を実行してください。橋モードの NDJSON は UTF-8 バイト列で標準出力へ書き、診断ログは標準エラーへ分離します。
+
+### 起動
+
+1. .NET 10 SDK、Vulkan 対応ドライバー、Windows の既定マイクを用意し、`dotnet build IntegrationConsole/IntegrationConsole.csproj -c Release` と `dotnet build MouthSpike/MouthSpike.csproj -c Release` を実行します。
+2. MouthSpike、Irodori-TTS、EyeSpike をそれぞれ起動します。MouthSpike の HTTP API は `dotnet run --project MouthSpike -c Release -- --serve` で起動し、`127.0.0.1:9878` のみで待ち受けます。EyeSpike は既定でカメラ OFF のため、キャプチャ前に画面で ON にします。
+3. シークレット管理から `EAR_SPIKE_API_TOKEN`、`MOUTH_SPIKE_API_TOKEN`、`IRODORI_TTS_TOKEN`、`EYE_SPIKE_TOKEN` を環境変数に設定します。モデルのパスは `SILERO_VAD_MODEL` と `WHISPER_MODEL` に設定してください。`IRODORI_TTS_MODEL` は `IRODORI_TTS_API_MODE=openai-compatible` の場合のみ設定します。値をソース、コマンド履歴、ログに残さないでください。
+4. `dotnet run --project IntegrationConsole -c Release` を実行します。マイク使用中は赤い表示が出ます。`Ctrl+Shift+F9` でグローバルミュートを切り替えます。ホットキー登録に失敗した場合は、コンソールにフォーカスして `M` を押します。Ctrl+C で終了します。
+5. 目を単発取得する場合は、別コンソールで `dotnet run --project IntegrationConsole -c Release -- --capture-eye` を実行します。ログには解像度と遅延のみを出し、画像を表示・保存しません。
+
+区間ログには VAD 終了、認識時間、ウェイクワード、橋の往復時間と両端の発話 ID、TTS 合成・再生、発話終了から再生開始までの概算レイテンシが含まれます。サービス仕様、HTTP エラー、NDJSON の詳細は [`docs/phase-1-apis.md`](docs/phase-1-apis.md) を参照してください。橋モードでは標準出力・入力を SSH トランスポートに接続し、診断ログは標準エラーへ分離します。
+
+### 会話モードと声の調整
+
+「カレナ」で会話モードが始まり、以後はウェイクワードなしでも応答します。口の再生が正常終了するたびに期限をリセットし、期限切れ後は再びウェイクワードが必要です。開始・終了と残り時間はログで確認できます。`CONVERSATION_TIMEOUT_SECONDS`（IntegrationConsole の環境変数、整数1～86400、既定30秒）で変更できます。再生ガードや無音フィルターは会話モード中も有効です。
+
+既定は**固定モード**です。seed `371262051296519782`、voice-caption「アニメっぽい元気で明るい女の子の声。少し高めだが高すぎない。」、style-caption「明るく元気に、親しみを込めて話す。好きな人と話すときは少し甘く、照れたような柔らかさが混じる。」を使います。これは `MouthSpike --serve` を含む既定条件です。声探しを行う場合はseedを `random` に指定すると、合成ごとにランダム値を生成してログとAPI応答に表示します。
+
+CLIと口APIサーバーは同じ `IrodoriTtsClient`、ネイティブエンドポイント、payloadを使用し、統合コンソールは口APIを通じて同じ合成経路に到達します。各入口での優先順位は **CLI オプションまたは `/speak` リクエスト > MouthSpike 環境変数 > 固定既定値**です。環境変数は `IRODORI_TTS_VOICE_CAPTION`、`IRODORI_TTS_STYLE_CAPTION`、`IRODORI_TTS_SEED` を MouthSpike プロセスに設定します。seedを整数で指定すると固定され、`random` は合成ごとにランダムseedを生成します。API は `voiceCaption`、`styleCaption`、整数の `seed` または `randomSeed: true` を受け付けます。`randomSeed: true` と `seed` の同時指定はエラーです。`IRODORI_TTS_API_MODE` は全入口共通の経路設定で、未指定または `native` はネイティブAPI、`openai-compatible` は旧APIを選びます。起動時の `TTS configuration` と各合成の `synthesis voice` ログにAPIモード、`fixed` / `random` モード、caption、seedをUnicodeエスケープしたJSONで表示します。
+
+統合コンソールは既定で `fixed` モードとなり、承認済みのvoice/style captionとseedをリクエストへ明示して送ります。声探しを行う場合は `--voice-mode random` または `INTEGRATION_VOICE_MODE=random` を指定します。コマンドライン指定は環境変数より優先されます。ランダムモードでもcaptionは維持し、mouth APIが各発話のseedを生成して応答します。起動時に現在のモードを表示し、stderrにはUnicodeエスケープした実際の `/speak` JSONボディ（tokenを含まない）を診断用に出力します。応答後の `[mouth]` 行にはモードと実際に使用されたseed・captionが表示されます。
+
+合成ごとに実際に送った caption と seed を口のログに出します。声探しでは `--seed random` または `IRODORI_TTS_SEED=random` を指定します。気に入った声のseedを記録し、`IRODORI_TTS_SEED`、CLIの `--seed`、またはAPIの `seed` に整数で指定して固定できます。同じseedでも文章・モデル・サーバー環境が異なると完全に同じ音声になるとは限りません。captionはログに表示されるため、秘密情報を含めないでください。
+
+統合コンソールの `[mouth]` 再生ログにも、口APIが返す実際の seed と caption をJSONで表示します。日本語captionはログ上では `\uXXXX` にエスケープされますが、JSONとして読み取ると元の文字列に戻ります。
+
+### 自己ループ対策の調整
+
+各オプションは起動前に該当プロセスの環境変数で設定します。未設定なら既定値を使用します。
+
+| 環境変数 | 設定先 | 既定値 | 範囲・内容 |
+| --- | --- | --- | --- |
+| `MOUTH_GUARD_TAIL_MS` | MouthSpike | `1500` | 0～60000 ミリ秒。実際の再生終了後もガードを維持する時間。 |
+| `EAR_VAD_THRESHOLD` | IntegrationConsole | `0.65` | 0～1。Silero の発話確率がこの値以上のフレームを発話として扱う。小数点は `.`。 |
+| `EAR_MIN_SPEECH_MS` | IntegrationConsole | `450` | 0～60000 ミリ秒。通常区間のVAD有声フレーム合計の最小値（パディングと無音を除く）。誤検出の抑制は主にno-speech判定と再生ガードが担います。 |
+| `EAR_MIN_WAKE_ONLY_SPEECH_MS` | IntegrationConsole | `900` | 0～60000 ミリ秒。「カレナ」だけの認識に要求する有声時間。短い残響・誤認識で起動しにくくする。 |
+| `EAR_NO_SPEECH_THRESHOLD` | IntegrationConsole | `0.35` | 0～1。Whisper の no-speech 確率がこの値以上なら区間を破棄。小数点は `.`。 |
+
+発話区間が再生中または再生後の猶予と少しでも重なれば認識前に破棄し、理由・区間長・speech/no-speech確率（未取得の場合は `n/a`）をログに出します。短いウェイクワード単独認識にも専用の最短有声時間を適用します。口の状態を取得できない場合は破棄します。ただし以前に正常な状態を取得していて接続拒否が続く場合は、最後に確認したガード期限と接続拒否から60秒の両方が過ぎてから始まった区間を受け付け、口が停止しても耳が永久に止まらないようにします。接続復帰後は口の履歴を再確認します。認識・応答処理中に溜まった音声や、古くなった音声は破棄し、遅れて認識しません。誤検出が続く場合はVAD閾値や最短長を上げるか、no-speech閾値を下げてください。実際の音量・反響・発話の取りこぼしを確認しながら調整します。
+
+### テスト（実機不要）
+
+```powershell
+dotnet test IntegrationConsole.Tests -c Release
+dotnet test MouthSpike.Tests -c Release
+dotnet test EyeSpike.Tests -c Release
+dotnet test Bridge.Tests/Bridge.Tests.csproj -c Release
+```
+
+### Windows 11 実機検証
+
+1. EyeSpike、MouthSpike、Irodori-TTS を起動し、MouthSpike の `127.0.0.1:9878` と EyeSpike の `127.0.0.1:9877` 以外に待ち受けていないことを `Get-NetTCPConnection -State Listen` で確認します。Irodori-TTS も `127.0.0.1` にだけ公開します。
+2. EyeSpike の画面でカメラを ON にし、環境変数とモデルパスを設定して統合コンソールを起動します。マイク使用中表示と `Ctrl+Shift+F9` によるミュート／解除を確認します。
+3. 「カレナ、こんにちは」と話し、VAD 区切り、認識テキスト・時間、ウェイクワード判定、応答、合成・再生、発話終了から再生開始までのレイテンシが時系列で表示されることを確認します。再生中に話し、発話中ガードによる認識破棄ログも確認します。発話 ID は認識・応答・再生ログ間で対応します。
+4. 別コンソールで `dotnet run --project IntegrationConsole -c Release -- --capture-eye` を実行し、解像度と取得時間・往復時間が表示され、画像が保存・表示・ログ出力されないことを確認します。OFF 状態では EyeSpike が `409` を返すことを確認します。
+5. MouthSpike を一度停止しても耳のマイク入力・認識が継続し、再起動後に応答が再開することを確認します。最後にログと出力を点検し、トークン、画像、音声サンプルが含まれないことを確認します。
+
 16 kHz WAV を Silero VAD v5 で発話に分け、Whisper.net の Vulkan ランタイムで日本語認識するオフラインの検証用 CLI です。マイクやサービスは起動せず、音声を保存・送信しません。モデルと入力音声は各自で用意してください。
 
 ## 準備（Windows 11 x64）
@@ -29,9 +90,30 @@ dotnet run --project EarSpike C:\temp\test1.wav C:\temp\silero_vad.onnx C:\temp\
 
 ## Phase 0: 口スパイク
 
-`MouthSpike` は外部の Irodori-TTS サーバーに OpenAI 互換の `/v1/audio/speech` リクエストを送り、WAV 応答を NAudio で再生する CLI です。テキストは FIFO キューで処理され、1つの発話が再生されるまで次の合成・再生を開始しません。発話中ガードの期限は音声の長さと猶予時間を加算し、開始・延長・終了をログに出します。合成クライアントと再生器はインターフェースで差し替えられるため、テストはサーバーや音声デバイスなしで実行できます。
+`MouthSpike` は外部の Irodori-TTS サーバーにネイティブ `/v1/irodori/synthesize` リクエストを送り、WAV 応答を NAudio で再生する CLI です。`IRODORI_TTS_API_MODE=openai-compatible` で OpenAI 互換 `/v1/audio/speech` も選べます。テキストは FIFO キューで処理され、1つの発話が再生されるまで次の合成・再生を開始しません。発話中ガードの期限は音声の長さと猶予時間を加算し、開始・延長・終了をログに出します。合成クライアントと再生器はインターフェースで差し替えられるため、テストはサーバーや音声デバイスなしで実行できます。
 
-確認した [Irodori-Rust の実装](https://github.com/HELPMEEADICE/Irodori-Rust/blob/9370067e990805fe9af3a9067979022bc5b71a3f/src/server.rs#L491-L568) では、OpenAI 互換 API も `voice_caption`、`style_caption`、`seed` を合成処理に渡すため、既存の API を維持しています。これらは Irodori-Rust の拡張であり、他の OpenAI 互換サーバーや異なるバージョンでは対応しているとは限りません。
+既定では[Irodori-Rust `9370067`](https://github.com/HELPMEEADICE/Irodori-Rust/tree/9370067e990805fe9af3a9067979022bc5b71a3f) のネイティブ `POST /v1/irodori/synthesize` を使います。同サーバーの[`src/server.rs`](https://github.com/HELPMEEADICE/Irodori-Rust/blob/9370067e990805fe9af3a9067979022bc5b71a3f/src/server.rs) はネイティブルートの `text` をそのまま合成リクエストにし、[`src/engine.rs`](https://github.com/HELPMEEADICE/Irodori-Rust/blob/9370067e990805fe9af3a9067979022bc5b71a3f/src/engine.rs) は `seed` を初期ノイズとサンプリングへ、captionをVoice/Style条件へ渡します。実機でOpenAI互換API経由ではseed固定表示にもかかわらず声色が変わったため、互換層による変換・無視の可能性を避けるネイティブルートを既定にしました。以前の `/v1/audio/speech` 経路が必要なサーバーでは `IRODORI_TTS_API_MODE=openai-compatible` を指定できます。ログには `apiMode` とseedの `seedMode`（`fixed` / `random`）を表示します。
+
+同じ入力・seed・captionをCLIと口APIで指定した場合、`dotnet test MouthSpike.Tests -c Release` の `Speak_DefaultSettingsUseSameNativePayloadAsDirectClient` が両入口の送信先と完全なリクエストpayloadが一致することを確認します。実際のサーバーで生成音声が安定するかは、同じ本番サーバー/GPUへ同一JSONを2回送信して、返却WAVをハッシュ比較します（PowerShell、トークンは環境変数から読み込み、WAVは一時フォルダーへ保存します）。これはCLIと口APIが共通で使用するネイティブ合成APIを直接検証します。
+
+```powershell
+$uri = "http://127.0.0.1:9880/v1/irodori/synthesize"
+$body = @{
+    text = "こんにちは、カレナ。"
+    seed = [UInt64]371262051296519782
+    voice_caption = "アニメっぽい元気で明るい女の子の声。少し高めだが高すぎない。"
+    style_caption = "明るく元気に、親しみを込めて話す。好きな人と話すときは少し甘く、照れたような柔らかさが混じる。"
+    response_format = "wav"
+} | ConvertTo-Json -Compress
+$headers = @{ Authorization = ("Bearer " + $env:IRODORI_TTS_TOKEN) }
+$wav1 = Join-Path $env:TEMP "irodori-repeat-1.wav"
+$wav2 = Join-Path $env:TEMP "irodori-repeat-2.wav"
+Invoke-WebRequest -Method Post -Uri $uri -Headers $headers -ContentType "application/json" -Body $body -OutFile $wav1
+Invoke-WebRequest -Method Post -Uri $uri -Headers $headers -ContentType "application/json" -Body $body -OutFile $wav2
+Get-FileHash $wav1, $wav2 -Algorithm SHA256
+```
+
+一致するSHA-256はWAVバイト列が一致したことを示します。一致しない場合もseed/captionが無視されたとは限りません。Irodori-Rustはseedを使用しますが、GPUやドライバー等が異なると同一seedでもビット単位の一致を保証しないため、同一環境で再試行し、`synthesis voice` ログの `apiMode`、`seedMode`、seed、captionとサーバーのモデル・設定を併せて確認してください。
 
 ### テスト
 
@@ -49,7 +131,7 @@ dotnet test MouthSpike.Tests -c Release
 
 ```powershell
 $env:IRODORI_TTS_TOKEN = "<locally configured token>"
-$env:IRODORI_TTS_MODEL = "<model name accepted by the server>"
+$env:IRODORI_TTS_MODEL = "<model name accepted by the server>" # Only for openai-compatible mode
 $env:IRODORI_TTS_URL = "http://127.0.0.1:9880/"
 $env:IRODORI_TTS_VOICE = "default"
 dotnet run --project MouthSpike -c Release -- "こんにちは、カレナ。" "続けてもう一度話します。"
@@ -61,7 +143,7 @@ dotnet run --project MouthSpike -c Release -- "こんにちは、カレナ。" "
 dotnet run --project MouthSpike -c Release -- --voice-caption "元気な女の子の声。高すぎず、少し高め。" --style-caption "明るく元気に、親しみを込めて話す。" --seed 42 "こんにちは、カレナ。" "続けてもう一度話します。"
 ```
 
-`--voice-caption`、`--style-caption`、`--seed` はそれぞれ環境変数 `IRODORI_TTS_VOICE_CAPTION`、`IRODORI_TTS_STYLE_CAPTION`、`IRODORI_TTS_SEED` でも指定でき、CLI が優先されます。seed は 0～18446744073709551615 の整数です。未指定の項目はサーバーの既定値に従います。同じ seed でも文章やモデル、サーバー環境によって音声が完全に一致するとは限りません。発話テキストが `--` で始まる場合は、オプションの後に `--` を置いてください。
+`--voice-caption`、`--style-caption`、`--seed` はそれぞれ環境変数 `IRODORI_TTS_VOICE_CAPTION`、`IRODORI_TTS_STYLE_CAPTION`、`IRODORI_TTS_SEED` でも指定でき、CLI が優先されます。seed は 0～18446744073709551615 の整数、または合成ごとに生成する `random` です。未指定の場合は決定済みの固定seedを使います。ランダム探索を行う場合は `--seed random` を付けてください。API の優先順位は上記「会話モードと声の調整」を参照してください。同じ seed でも文章やモデル、サーバー環境によって音声が完全に一致するとは限りません。発話テキストが `--` で始まる場合は、オプションの後に `--` を置いてください。
 
 5. 2文とも順番どおり再生されること、ログに `speech guard entered`、`speech guard extended`、`speech guard exited` が出ることを確認します。音声終了後の猶予中は `IsSpeaking` が true となり、期限後は false になります。サーバー接続失敗時はアドレス、API パス、トークン、モデル名を確認してください。
 

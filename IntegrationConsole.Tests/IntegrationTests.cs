@@ -1,0 +1,111 @@
+using System.Text;
+using System.Text.Json;
+using Bridge;
+using IntegrationConsole;
+using Microsoft.AspNetCore.Http;
+
+namespace IntegrationConsole.Tests;
+
+public sealed class IntegrationTests
+{
+    [Fact]
+    public void StreamingSegmenter_ClosesAfterSilenceAndPreservesPadding()
+    {
+        var segmenter = new StreamingSpeechSegmenter(silenceFrames: 3, paddingFrames: 1);
+
+        Assert.Null(segmenter.AddFrame([0], probability: 0));
+        Assert.Null(segmenter.AddFrame([1], probability: 0.8f));
+        Assert.Null(segmenter.AddFrame([2], probability: 0));
+        Assert.Null(segmenter.AddFrame([3], probability: 0));
+
+        var speech = segmenter.AddFrame([4], probability: 0);
+
+        Assert.Equal(new float[] { 0, 1, 4 }, speech!);
+        Assert.Equal("silence timeout", segmenter.LastEndReason);
+    }
+
+    [Fact]
+    public void StreamingSegmenter_BoundsContinuousSpeech()
+    {
+        var segmenter = new StreamingSpeechSegmenter(silenceFrames: 10, paddingFrames: 0, maximumSpeechFrames: 2);
+
+        Assert.Null(segmenter.AddFrame([1], probability: 0.8f));
+        var speech = segmenter.AddFrame([2], probability: 0.9f);
+
+        Assert.Equal(new float[] { 1, 2 }, speech!);
+        Assert.Equal("maximum duration", segmenter.LastEndReason);
+    }
+
+    [Theory]
+    [InlineData("カレナ、こんにちは", true)]
+    [InlineData("かな、こんにちは", false)]
+    [InlineData("カレンダー", false)]
+    public void WakeWordDetector_RequiresTheWakeWord(string text, bool expected) =>
+        Assert.Equal(expected, WakeWordDetector.ContainsWakeWord(text));
+
+    [Fact]
+    public void UtteranceDeduplicator_RejectsDuplicateAndStaleUtterances()
+    {
+        var deduplicator = new UtteranceDeduplicator();
+        var utterance = NewUtterance(DateTimeOffset.UtcNow);
+
+        Assert.True(deduplicator.TryAccept(utterance));
+        Assert.False(deduplicator.TryAccept(utterance));
+        Assert.False(deduplicator.TryAccept(NewUtterance(DateTimeOffset.UtcNow.AddMinutes(-2))));
+    }
+
+    [Fact]
+    public async Task EchoResponseGenerator_PreservesCorrelationIdAndUsesMouthDirection()
+    {
+        var incoming = NewUtterance(DateTimeOffset.UtcNow);
+
+        var response = await new EchoResponseGenerator().GenerateAsync(incoming, CancellationToken.None);
+
+        Assert.Equal(incoming.Id, response.Id);
+        Assert.Equal("mouth", response.Direction);
+        Assert.Equal(incoming.Text, response.Text);
+    }
+
+    [Fact]
+    public async Task EarEventApi_StreamsAuthenticatedBridgeCompatibleNdjson()
+    {
+        const string apiToken = "unit-test-token";
+        var utterance = NewUtterance(DateTimeOffset.UtcNow);
+        var hub = new EarEventHub();
+        hub.Publish(utterance);
+        hub.Complete();
+        var context = new DefaultHttpContext();
+        context.Request.Headers.Authorization = string.Concat("Bearer ", apiToken);
+        context.Response.Body = new MemoryStream();
+
+        await new EarEventApiService(hub, apiToken).HandleEventsAsync(context);
+
+        Assert.Equal(StatusCodes.Status200OK, context.Response.StatusCode);
+        Assert.Equal("application/x-ndjson; charset=utf-8", context.Response.ContentType);
+        context.Response.Body.Position = 0;
+        var line = await new StreamReader(context.Response.Body, Encoding.UTF8).ReadToEndAsync();
+        var jsonLine = Assert.Single(line.Split('\n', StringSplitOptions.RemoveEmptyEntries));
+        using var document = JsonDocument.Parse(jsonLine);
+        Assert.Equal(utterance.Id, document.RootElement.GetProperty("id").GetGuid());
+        Assert.Equal("ear", document.RootElement.GetProperty("direction").GetString());
+    }
+
+    [Fact]
+    public async Task EarEventApi_RejectsMissingToken()
+    {
+        var context = new DefaultHttpContext();
+        context.Response.Body = new MemoryStream();
+
+        await new EarEventApiService(new EarEventHub(), "unit-test-token").HandleEventsAsync(context);
+
+        Assert.Equal(StatusCodes.Status401Unauthorized, context.Response.StatusCode);
+    }
+
+    private static Utterance NewUtterance(DateTimeOffset timestamp) => new()
+    {
+        Id = Guid.NewGuid(),
+        Timestamp = timestamp,
+        Direction = "ear",
+        Text = "カレナ"
+    };
+}

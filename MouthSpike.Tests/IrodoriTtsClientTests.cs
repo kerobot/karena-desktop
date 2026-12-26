@@ -8,7 +8,7 @@ namespace MouthSpike.Tests;
 public sealed class IrodoriTtsClientTests
 {
     [Fact]
-    public async Task SynthesizeAsync_UsesBearerAuthenticationAndOpenAiSpeechRequest()
+    public async Task SynthesizeAsync_UsesBearerAuthenticationAndFixedVoiceDefaults()
     {
         using var handler = new RecordingHandler();
         using var httpClient = new HttpClient(handler);
@@ -16,24 +16,68 @@ public sealed class IrodoriTtsClientTests
             httpClient,
             new Uri("http://127.0.0.1:9880"),
             "test-token",
-            "test-model",
+            null,
             "test-voice");
 
-        var audio = await client.SynthesizeAsync("hello");
+        var synthesis = await client.SynthesizeWithVoiceAsync("hello");
 
-        Assert.Equal(new byte[] { 1, 2, 3 }, audio);
+        Assert.Equal(new byte[] { 1, 2, 3 }, synthesis.Audio);
         Assert.Equal(HttpMethod.Post, handler.Method);
-        Assert.Equal("/v1/audio/speech", handler.Path);
+        Assert.Equal("/v1/irodori/synthesize", handler.Path);
         Assert.Equal("Bearer", handler.AuthorizationScheme);
         Assert.Equal("test-token", handler.AuthorizationParameter);
         using var request = JsonDocument.Parse(handler.Body!);
-        Assert.Equal("test-model", request.RootElement.GetProperty("model").GetString());
-        Assert.Equal("hello", request.RootElement.GetProperty("input").GetString());
-        Assert.Equal("test-voice", request.RootElement.GetProperty("voice").GetString());
+        Assert.Equal("hello", request.RootElement.GetProperty("text").GetString());
+        Assert.Equal(VoiceSettings.DefaultVoiceCaption,
+            request.RootElement.GetProperty("voice_caption").GetString());
+        Assert.Equal(VoiceSettings.DefaultStyleCaption, request.RootElement.GetProperty("style_caption").GetString());
         Assert.Equal("wav", request.RootElement.GetProperty("response_format").GetString());
-        Assert.False(request.RootElement.TryGetProperty("voice_caption", out _));
-        Assert.False(request.RootElement.TryGetProperty("style_caption", out _));
-        Assert.False(request.RootElement.TryGetProperty("seed", out _));
+        Assert.False(request.RootElement.TryGetProperty("input", out _));
+        Assert.False(request.RootElement.TryGetProperty("model", out _));
+        Assert.False(request.RootElement.TryGetProperty("voice", out _));
+        var wireSeed = request.RootElement.GetProperty("seed").GetUInt64();
+        Assert.Equal(VoiceSettings.DefaultSeed, wireSeed);
+        Assert.Equal(wireSeed, synthesis.VoiceSettings.Seed);
+        Assert.Equal(VoiceSettings.DefaultVoiceCaption, synthesis.VoiceSettings.VoiceCaption);
+        Assert.Equal(VoiceSettings.DefaultStyleCaption, synthesis.VoiceSettings.StyleCaption);
+    }
+
+    [Theory]
+    [InlineData(null, "fixed")]
+    [InlineData("random", "random")]
+    public void LogConfiguration_ShowsActiveApiAndSeedMode(string? configuredSeed, string expectedMode)
+    {
+        using var httpClient = new HttpClient();
+        var logs = new List<string>();
+        ulong? seed = configuredSeed is null ? VoiceSettings.DefaultSeed : null;
+        var client = new IrodoriTtsClient(httpClient, new Uri("http://127.0.0.1:9880"),
+            "test-token", null, seed: seed, log: logs.Add);
+
+        client.LogConfiguration();
+
+        var line = Assert.Single(logs);
+        Assert.All(line, character => Assert.InRange(character, '\0', '\x7f'));
+        using var settings = JsonDocument.Parse(line["TTS configuration ".Length..]);
+        Assert.Equal("native", settings.RootElement.GetProperty("apiMode").GetString());
+        Assert.Equal(expectedMode, settings.RootElement.GetProperty("seedMode").GetString());
+        Assert.Equal(VoiceSettings.DefaultVoiceCaption,
+            settings.RootElement.GetProperty("voiceCaption").GetString());
+        Assert.Equal(VoiceSettings.DefaultStyleCaption,
+            settings.RootElement.GetProperty("styleCaption").GetString());
+    }
+
+    [Fact]
+    public async Task SynthesizeAsync_RandomModeGeneratesANewSeedForEachSynthesis()
+    {
+        using var handler = new RecordingHandler();
+        using var httpClient = new HttpClient(handler);
+        var client = new IrodoriTtsClient(httpClient, new Uri("http://127.0.0.1:9880"),
+            "test-token", "test-model", seed: null);
+
+        var first = await client.SynthesizeWithVoiceAsync("first", new VoiceSettings(RandomSeed: true));
+        var second = await client.SynthesizeWithVoiceAsync("second", new VoiceSettings(RandomSeed: true));
+
+        Assert.NotEqual(first.VoiceSettings.Seed, second.VoiceSettings.Seed);
     }
 
     [Fact]
@@ -47,12 +91,97 @@ public sealed class IrodoriTtsClientTests
 
         await client.SynthesizeAsync("hello");
 
-        Assert.Equal("/v1/audio/speech", handler.Path);
+        Assert.Equal("/v1/irodori/synthesize", handler.Path);
         Assert.Equal("Bearer", handler.AuthorizationScheme);
         using var request = JsonDocument.Parse(handler.Body!);
         Assert.Equal("元気な女の子の声。", request.RootElement.GetProperty("voice_caption").GetString());
         Assert.Equal("明るく話す。", request.RootElement.GetProperty("style_caption").GetString());
         Assert.Equal(42UL, request.RootElement.GetProperty("seed").GetUInt64());
+    }
+
+    [Fact]
+    public async Task SynthesizeAsync_UsesOpenAiCompatibleEndpointOnlyWhenConfigured()
+    {
+        using var handler = new RecordingHandler();
+        using var httpClient = new HttpClient(handler);
+        var client = new IrodoriTtsClient(
+            httpClient, new Uri("http://127.0.0.1:9880"), "test-token", "test-model", "test-voice",
+            apiMode: IrodoriTtsApiMode.OpenAiCompatible);
+
+        await client.SynthesizeAsync("hello");
+
+        Assert.Equal("/v1/audio/speech", handler.Path);
+        using var request = JsonDocument.Parse(handler.Body!);
+        Assert.Equal("hello", request.RootElement.GetProperty("input").GetString());
+        Assert.Equal("test-model", request.RootElement.GetProperty("model").GetString());
+        Assert.Equal("test-voice", request.RootElement.GetProperty("voice").GetString());
+        Assert.False(request.RootElement.TryGetProperty("text", out _));
+    }
+
+    [Fact]
+    public async Task SynthesizeAsync_LogsAndSendsPerRequestOverrides()
+    {
+        using var handler = new RecordingHandler();
+        using var httpClient = new HttpClient(handler);
+        var logs = new List<string>();
+        var client = new IrodoriTtsClient(httpClient, new Uri("http://127.0.0.1:9880"),
+            "test-token", "test-model", voiceCaption: "環境声", styleCaption: "環境話し方",
+            seed: 2, log: logs.Add);
+
+        await client.SynthesizeAsync("hello", new VoiceSettings("指定声😀", "指定話し方", 42));
+
+        using var request = JsonDocument.Parse(handler.Body!);
+        Assert.Equal("指定声😀", request.RootElement.GetProperty("voice_caption").GetString());
+        Assert.Equal("指定話し方", request.RootElement.GetProperty("style_caption").GetString());
+        Assert.Equal(42UL, request.RootElement.GetProperty("seed").GetUInt64());
+        var line = Assert.Single(logs);
+        Assert.All(line, character => Assert.InRange(character, '\0', '\x7f'));
+        Assert.Contains(@"\u6307\u5B9A\u58F0\uD83D\uDE00", line);
+        Assert.Contains(@"\u6307\u5B9A\u8A71\u3057\u65B9", line);
+        using var logged = JsonDocument.Parse(line["synthesis voice ".Length..]);
+        Assert.Equal("native", logged.RootElement.GetProperty("apiMode").GetString());
+        Assert.Equal("fixed", logged.RootElement.GetProperty("seedMode").GetString());
+        Assert.Equal(request.RootElement.GetProperty("voice_caption").GetString(), logged.RootElement.GetProperty("voiceCaption").GetString());
+        Assert.Equal(request.RootElement.GetProperty("style_caption").GetString(), logged.RootElement.GetProperty("styleCaption").GetString());
+        Assert.Equal(42UL, logged.RootElement.GetProperty("seed").GetUInt64());
+        Assert.DoesNotContain("test-token", line);
+    }
+
+    [Fact]
+    public async Task SynthesizeAsync_RandomModeLogsExactSeedSentToServer()
+    {
+        using var handler = new RecordingHandler();
+        using var httpClient = new HttpClient(handler);
+        var logs = new List<string>();
+        var client = new IrodoriTtsClient(httpClient, new Uri("http://127.0.0.1:9880"),
+            "test-token", "test-model", seed: null, log: logs.Add);
+
+        await client.SynthesizeAsync("hello");
+
+        using var request = JsonDocument.Parse(handler.Body!);
+        using var logged = JsonDocument.Parse(Assert.Single(logs)["synthesis voice ".Length..]);
+        Assert.Equal("random", logged.RootElement.GetProperty("seedMode").GetString());
+        Assert.Equal(request.RootElement.GetProperty("seed").GetUInt64(), logged.RootElement.GetProperty("seed").GetUInt64());
+    }
+
+    [Fact]
+    public async Task SynthesizeAsync_RandomRequestOverridesFixedSeed()
+    {
+        using var handler = new RecordingHandler();
+        using var httpClient = new HttpClient(handler);
+        var logs = new List<string>();
+        var client = new IrodoriTtsClient(httpClient, new Uri("http://127.0.0.1:9880"),
+            "test-token", "test-model", seed: 42, log: logs.Add);
+
+        var result = await client.SynthesizeWithVoiceAsync("hello", new VoiceSettings(RandomSeed: true));
+
+        using var request = JsonDocument.Parse(handler.Body!);
+        using var logged = JsonDocument.Parse(Assert.Single(logs)["synthesis voice ".Length..]);
+        Assert.Equal(request.RootElement.GetProperty("seed").GetUInt64(), logged.RootElement.GetProperty("seed").GetUInt64());
+        Assert.Equal(logged.RootElement.GetProperty("seed").GetUInt64(), result.VoiceSettings.Seed);
+        Assert.Equal("hello", request.RootElement.GetProperty("text").GetString());
+        Assert.Equal(VoiceSettings.DefaultVoiceCaption, result.VoiceSettings.VoiceCaption);
+        Assert.Equal(VoiceSettings.DefaultStyleCaption, result.VoiceSettings.StyleCaption);
     }
 
     [Fact]
@@ -65,6 +194,16 @@ public sealed class IrodoriTtsClientTests
             new Uri("https://example.com"),
             "test-token",
             "test-model"));
+    }
+
+    [Fact]
+    public void Constructor_RequiresModelForOpenAiCompatibleMode()
+    {
+        using var httpClient = new HttpClient();
+
+        Assert.Throws<ArgumentNullException>(() => new IrodoriTtsClient(
+            httpClient, new Uri("http://127.0.0.1:9880"), "test-token", null,
+            apiMode: IrodoriTtsApiMode.OpenAiCompatible));
     }
 
     private sealed class RecordingHandler : HttpMessageHandler

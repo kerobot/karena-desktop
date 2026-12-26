@@ -1,13 +1,15 @@
 using Microsoft.ML.OnnxRuntime;
 using Microsoft.ML.OnnxRuntime.Tensors;
 
-internal sealed class SileroVad : IDisposable
+public sealed class SileroVad : IDisposable
 {
     private const int FrameSize = 512;
     private const int ContextSize = 64;
     private readonly int paddingSamples;
     private readonly int silenceFrames;
     private readonly InferenceSession session;
+    private float[] state = new float[2 * 1 * 128];
+    private readonly float[] context = new float[ContextSize];
 
     public SileroVad(string modelPath, int silenceMs = 512, int paddingMs = 100)
     {
@@ -21,25 +23,14 @@ internal sealed class SileroVad : IDisposable
     public List<(int Start, int End)> FindSegments(float[] samples)
     {
         var segments = new List<(int Start, int End)>();
-        var state = new float[2 * 1 * 128];
-        var context = new float[ContextSize];
+        Reset();
         int? start = null;
         int silence = 0;
         for (int offset = 0; offset < samples.Length; offset += FrameSize)
         {
-            var input = new float[ContextSize + FrameSize];
-            Array.Copy(context, input, ContextSize);
-            Array.Copy(samples, offset, input, ContextSize, Math.Min(FrameSize, samples.Length - offset));
-            Array.Copy(input, FrameSize, context, 0, ContextSize);
-            var inputs = new[]
-            {
-                NamedOnnxValue.CreateFromTensor("input", new DenseTensor<float>(input, [1, ContextSize + FrameSize])),
-                NamedOnnxValue.CreateFromTensor("state", new DenseTensor<float>(state, [2, 1, 128])),
-                NamedOnnxValue.CreateFromTensor("sr", new DenseTensor<long>(new long[] { 16000 }, Array.Empty<int>()))
-            };
-            using var output = session.Run(inputs);
-            var probability = output.First(x => x.Name == "output").AsTensor<float>().First();
-            state = output.First(x => x.Name == "stateN").AsTensor<float>().ToArray();
+            var frame = new float[FrameSize];
+            Array.Copy(samples, offset, frame, 0, Math.Min(FrameSize, samples.Length - offset));
+            var probability = ProcessFrame(frame);
             if (probability >= 0.5f)
             {
                 start ??= Math.Max(0, offset - paddingSamples);
@@ -55,6 +46,37 @@ internal sealed class SileroVad : IDisposable
         }
         if (start.HasValue) segments.Add((start.Value, samples.Length));
         return segments;
+    }
+
+    public int SilenceFrames => silenceFrames;
+
+    public int PaddingFrames => Math.Max(1, (paddingSamples + FrameSize - 1) / FrameSize);
+
+    public float ProcessFrame(ReadOnlySpan<float> frame)
+    {
+        if (frame.Length != FrameSize)
+            throw new ArgumentException($"A Silero frame must contain exactly {FrameSize} samples.", nameof(frame));
+
+        var input = new float[ContextSize + FrameSize];
+        Array.Copy(context, input, ContextSize);
+        frame.CopyTo(input.AsSpan(ContextSize));
+        Array.Copy(input, FrameSize, context, 0, ContextSize);
+        var inputs = new[]
+        {
+            NamedOnnxValue.CreateFromTensor("input", new DenseTensor<float>(input, [1, ContextSize + FrameSize])),
+            NamedOnnxValue.CreateFromTensor("state", new DenseTensor<float>(state, [2, 1, 128])),
+            NamedOnnxValue.CreateFromTensor("sr", new DenseTensor<long>(new long[] { 16000 }, Array.Empty<int>()))
+        };
+        using var output = session.Run(inputs);
+        var probability = output.First(x => x.Name == "output").AsTensor<float>().First();
+        state = output.First(x => x.Name == "stateN").AsTensor<float>().ToArray();
+        return probability;
+    }
+
+    public void Reset()
+    {
+        state = new float[2 * 1 * 128];
+        Array.Clear(context);
     }
 
     public void Dispose() => session.Dispose();
