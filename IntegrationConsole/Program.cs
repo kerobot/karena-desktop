@@ -55,13 +55,14 @@ if (captureEye)
 
 var mouthToken = Environment.GetEnvironmentVariable("MOUTH_SPIKE_API_TOKEN");
 var earToken = Environment.GetEnvironmentVariable("EAR_SPIKE_API_TOKEN");
+var llmToken = Environment.GetEnvironmentVariable("LLAMA_API_KEY");
 var vadModel = Environment.GetEnvironmentVariable("SILERO_VAD_MODEL");
 var whisperModel = Environment.GetEnvironmentVariable("WHISPER_MODEL");
 if (string.IsNullOrWhiteSpace(mouthToken) || string.IsNullOrWhiteSpace(earToken) ||
     string.IsNullOrWhiteSpace(vadModel) ||
-    string.IsNullOrWhiteSpace(whisperModel))
+    string.IsNullOrWhiteSpace(whisperModel) || (!bridgeMode && string.IsNullOrWhiteSpace(llmToken)))
 {
-    Console.Error.WriteLine("Set EAR_SPIKE_API_TOKEN, MOUTH_SPIKE_API_TOKEN, SILERO_VAD_MODEL, and WHISPER_MODEL.");
+    Console.Error.WriteLine("Set EAR_SPIKE_API_TOKEN, MOUTH_SPIKE_API_TOKEN, SILERO_VAD_MODEL, WHISPER_MODEL, and (unless using --bridge) LLAMA_API_KEY.");
     Console.Error.WriteLine("Usage: IntegrationConsole [--bridge] [--voice-mode fixed|random] | --capture-eye");
     return 2;
 }
@@ -102,7 +103,8 @@ catch (Exception exception)
 
 if (!bridgeMode)
 {
-    var listener = new EarListener(vadModel, whisperModel, mouth, new EchoResponseGenerator(),
+    using var generator = new LlamaResponseGenerator(llmToken!, Environment.GetEnvironmentVariable("EYE_SPIKE_TOKEN"));
+    var listener = new EarListener(vadModel, whisperModel, mouth, generator,
         utterance => earEvents.Publish(utterance), filterOptions, conversationDuration, bridgeMode: false);
     try
     {
