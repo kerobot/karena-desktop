@@ -2,19 +2,33 @@
 
 ## Phase 1: 統合コンソール
 
-`IntegrationConsole` は Windows の既定マイクを 16 kHz モノラルで常時取得し、Silero VAD の無音区切り、Whisper の日本語認識、ウェイクワード「カレナ」判定、応答、口 API 再生までを色分け・時刻付きログで表示します。音声はファイルに保存しません。認識イベントは Bridge 互換 NDJSON として標準出力へ出し、ログは標準エラーへ出します。エコー応答が既定で、`--bridge` で標準入出力上の `BridgeSession` に差し替えられます。橋の SSH 接続・ホスト鍵検証は呼び出し側で設定してください。
+`IntegrationConsole` は Windows の既定マイクを 16 kHz モノラルで常時取得し、Silero VAD の無音区切り、Whisper の日本語認識、ウェイクワード「カレナ」判定、ローカル LLM の応答、口 API 再生までを色分け・時刻付きログで表示します。音声はファイルに保存しません。認識イベントは Bridge 互換 NDJSON として標準出力へ出し、ログは標準エラーへ出します。既定は llama-server、`--bridge` では標準入出力上の `BridgeSession` を使います。橋の SSH 接続・ホスト鍵検証は呼び出し側で設定してください。
 
 各コンソールアプリは入出力を BOM なし UTF-8 に設定します。合成時の caption などログ中の JSON は、文字化けを避けるため日本語を `\uXXXX` にエスケープして表示します（JSON として読み取れば元に戻せます）。認識テキストなど JSON 以外のログは対象外です。PowerShell 側でそれらが文字化けする場合は、起動前に `[Console]::OutputEncoding = [Text.Encoding]::UTF8` を実行してください。橋モードの NDJSON は UTF-8 バイト列で標準出力へ書き、診断ログは標準エラーへ分離します。
 
 ### 起動
 
 1. .NET 10 SDK、Vulkan 対応ドライバー、Windows の既定マイクを用意し、`dotnet build IntegrationConsole/IntegrationConsole.csproj -c Release` と `dotnet build MouthSpike/MouthSpike.csproj -c Release` を実行します。
-2. MouthSpike、Irodori-TTS、EyeSpike をそれぞれ起動します。MouthSpike の HTTP API は `dotnet run --project MouthSpike -c Release -- --serve` で起動し、`127.0.0.1:9878` のみで待ち受けます。EyeSpike は既定でカメラ OFF のため、キャプチャ前に画面で ON にします。
-3. シークレット管理から `EAR_SPIKE_API_TOKEN`、`MOUTH_SPIKE_API_TOKEN`、`IRODORI_TTS_TOKEN`、`EYE_SPIKE_TOKEN` を環境変数に設定します。モデルのパスは `SILERO_VAD_MODEL` と `WHISPER_MODEL` に設定してください。`IRODORI_TTS_MODEL` は `IRODORI_TTS_API_MODE=openai-compatible` の場合のみ設定します。値をソース、コマンド履歴、ログに残さないでください。
+2. MouthSpike、Irodori-TTS、llama-server、必要に応じて EyeSpike をそれぞれ起動します。MouthSpike の HTTP API は `dotnet run --project MouthSpike -c Release -- --serve` で起動し、`127.0.0.1:9878` のみで待ち受けます。EyeSpike は既定でカメラ OFF のため、キャプチャ前に画面で ON にします。llama-server の準備は次節を参照してください。
+3. シークレット管理から `EAR_SPIKE_API_TOKEN`、`MOUTH_SPIKE_API_TOKEN`、`IRODORI_TTS_TOKEN`、`LLAMA_API_KEY`、目を使う場合は `EYE_SPIKE_TOKEN` を環境変数に設定します。`LLAMA_API_KEY` は llama-server と統合コンソールに同じ値を設定します（`--bridge` では不要）。モデルのパスは `SILERO_VAD_MODEL` と `WHISPER_MODEL` に設定してください。`IRODORI_TTS_MODEL` は `IRODORI_TTS_API_MODE=openai-compatible` の場合のみ設定します。値をソース、コマンド履歴、ログに残さないでください。
 4. `dotnet run --project IntegrationConsole -c Release` を実行します。マイク使用中は赤い表示が出ます。`Ctrl+Shift+F9` でグローバルミュートを切り替えます。ホットキー登録に失敗した場合は、コンソールにフォーカスして `M` を押します。Ctrl+C で終了します。
 5. 目を単発取得する場合は、別コンソールで `dotnet run --project IntegrationConsole -c Release -- --capture-eye` を実行します。ログには解像度と遅延のみを出し、画像を表示・保存しません。
 
 区間ログには VAD 終了、認識時間、ウェイクワード、橋の往復時間と両端の発話 ID、TTS 合成・再生、発話終了から再生開始までの概算レイテンシが含まれます。サービス仕様、HTTP エラー、NDJSON の詳細は [`docs/phase-1-apis.md`](docs/phase-1-apis.md) を参照してください。橋モードでは標準出力・入力を SSH トランスポートに接続し、診断ログは標準エラーへ分離します。
+
+### ローカル LLM
+
+Gemma 4 26B-A4B uncensored の mradermacher imatrix i1-IQ2_M を選定しています。入手前に配布元・ライセンスを確認し、モデルをリポジトリ外に置いて `Get-FileHash -Algorithm SHA256 <モデルパス>` が `9bc83316fdf25aa05bfdd610da19257d9f87cade23f3f50d149bda5935f3bbd3` と一致することを確認してください。モデルは自動取得しません。
+
+Vulkan 対応 llama-server の、`/v1/chat/completions/input_tokens` に対応したビルドを用意します。シークレット管理から `LLAMA_API_KEY` を設定した同一端末で次のように起動します（モデルパスは自分の環境に合わせる）。APIキーを引数に渡さず、環境変数で認証を有効にします。`--bridge` 以外の統合コンソールも同じキーを必要とし、接続先は `http://127.0.0.1:8080` 固定です。
+
+```powershell
+llama-server -m <モデルパス> -dev Vulkan0 -ngl 99 -c 8192 --parallel 1 -ctk q8_0 -ctv q8_0 -fa on --host 127.0.0.1 --port 8080 --no-context-shift
+```
+
+応答は人格プロンプトとメモリ内の会話履歴を使い、temperature 0.7、top-p 0.9、repeat-penalty 1.05、出力上限256トークンで生成します。毎回 llama-server に入力全体のトークン数を問い合わせ、出力枠と余裕32トークンを含め8192以内になるまで古い発話と返事のペアを削除します。現在の発話だけで超過する場合やサーバーエラー時は発話せず、耳の処理を続けます。履歴はプロセス終了で消えます。サーバー側のプロンプト保存・詳細ログは有効にしないでください。
+
+「見て」「見てください」などの明示的な依頼時のみ EyeSpike から一枚取得して LLM に送ります。カメラ ON、`EYE_SPIKE_TOKEN`、画像入力に対応したモデルと対応する multimodal projector（llama-server の `--mmproj`）が必要です。対応物の出どころ・ライセンス・ハッシュと追加 VRAM を使用前に確認してください。OFF、未設定、非対応や画像を含めたコンテキスト超過時は応答に失敗し、画像をファイルや履歴に保存しません。自然言語の完全な意図判定ではなく、上記の言い回しを認識する簡易判定です。
 
 ### 会話モードと声の調整
 
@@ -81,11 +95,12 @@ dotnet test Bridge.Tests/Bridge.Tests.csproj -c Release
 
 ### Windows 11 実機検証
 
-1. EyeSpike、MouthSpike、Irodori-TTS を起動し、MouthSpike の `127.0.0.1:9878` と EyeSpike の `127.0.0.1:9877` 以外に待ち受けていないことを `Get-NetTCPConnection -State Listen` で確認します。Irodori-TTS も `127.0.0.1` にだけ公開します。
+1. EyeSpike、MouthSpike、Irodori-TTS、llama-server を起動し、MouthSpike の `127.0.0.1:9878`、EyeSpike の `127.0.0.1:9877`、llama-server の `127.0.0.1:8080` が外部に公開されていないことを `Get-NetTCPConnection -State Listen` で確認します。Irodori-TTS も `127.0.0.1` にだけ公開します。
 2. EyeSpike の画面でカメラを ON にし、環境変数とモデルパスを設定して統合コンソールを起動します。マイク使用中表示と `Ctrl+Shift+F9` によるミュート／解除を確認します。
 3. 「カレナ、こんにちは」と話し、VAD 区切り、認識テキスト・時間、ウェイクワード判定、応答、合成・再生、発話終了から再生開始までのレイテンシが時系列で表示されることを確認します。再生中に話し、発話中ガードによる認識破棄ログも確認します。発話 ID は認識・応答・再生ログ間で対応します。
 4. 別コンソールで `dotnet run --project IntegrationConsole -c Release -- --capture-eye` を実行し、解像度と取得時間・往復時間が表示され、画像が保存・表示・ログ出力されないことを確認します。OFF 状態では EyeSpike が `409` を返すことを確認します。
 5. MouthSpike を一度停止しても耳のマイク入力・認識が継続し、再起動後に応答が再開することを確認します。最後にログと出力を点検し、トークン、画像、音声サンプルが含まれないことを確認します。
+6. 「カレナ」と話して短い人格に沿った返事を聞き、30秒以内にウェイクワードなしで続けて話します。期限切れ後はウェイクワードが再び必要であること、数分の無音で応答しないこと、再生音を拾って自己応答しないことを確認します。対応する画像モデル使用時は「見て」と依頼した場合だけカメラ取得されることも確認します。耳・口・脳の同時稼働時の VRAM と応答速度を実機で確認し、画像生成時は脳を停止して VRAM を空けます。
 
 16 kHz WAV を Silero VAD v5 で発話に分け、Whisper.net の Vulkan ランタイムで日本語認識するオフラインの検証用 CLI です。マイクやサービスは起動せず、音声を保存・送信しません。モデルと入力音声は各自で用意してください。
 

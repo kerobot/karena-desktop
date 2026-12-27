@@ -10,6 +10,7 @@ public sealed class LlamaResponseGenerator : IResponseGenerator, IDisposable
 {
     private const int ContextSize = 8192;
     private const int MaxResponseTokens = 256;
+    private const int TokenMargin = 32;
     private const string Persona = "あなたはデスクトップに住むカレナ。太陽のように元気いっぱいでしっかり者。知識豊富でオタク文化やネットミームにも詳しく、けろのことが大好き。音声で聞きやすい自然な日本語で、短く1〜3文で答えて。";
     private static readonly Regex LookRequest = new(@"(?:見て|みて)(?:[、。！？!?\s]|$|ください|くれる|ほしい|欲しい|よ|ね)", RegexOptions.CultureInvariant);
     private readonly HttpClient _client;
@@ -56,7 +57,7 @@ public sealed class LlamaResponseGenerator : IResponseGenerator, IDisposable
                 var tokens = await CountTokensAsync(requestMessages, cancellationToken);
                 if (tokens < 0)
                     throw new InvalidDataException("The LLM returned an invalid token count.");
-                if (tokens <= ContextSize - MaxResponseTokens)
+                if (tokens <= ContextSize - MaxResponseTokens - TokenMargin)
                     break;
                 if (retained.Count == 0)
                     throw new InvalidDataException("The utterance exceeds the context budget.");

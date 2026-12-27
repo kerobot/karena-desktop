@@ -64,6 +64,21 @@ public sealed class LlamaResponseGeneratorTests
         Assert.DoesNotContain(handler.Requests, r => r.Path == "/v1/chat/completions");
     }
 
+    [Theory]
+    [InlineData(7904, true)]
+    [InlineData(7905, false)]
+    [InlineData(-1, false)]
+    public async Task EnforcesInputBudgetWithResponseMargin(int tokenCount, bool accepted)
+    {
+        var handler = new FakeServer { TokenCount = tokenCount };
+        using var generator = new LlamaResponseGenerator("llm-test", client: new HttpClient(handler));
+        if (accepted)
+            await generator.GenerateAsync(Incoming("こんにちは"), CancellationToken.None);
+        else
+            await Assert.ThrowsAsync<InvalidDataException>(() => generator.GenerateAsync(Incoming("こんにちは"), CancellationToken.None));
+        Assert.Equal(accepted, handler.Requests.Any(r => r.Path == "/v1/chat/completions"));
+    }
+
     [Fact]
     public async Task CapturesOnlyOnExplicitLookRequestAndDoesNotRetainImage()
     {
@@ -95,6 +110,7 @@ public sealed class LlamaResponseGeneratorTests
         public readonly List<(string Path, string? Authorization, string Body)> Requests = [];
         public bool FailChat { get; set; }
         public int MaxMessages { get; set; } = int.MaxValue;
+        public int? TokenCount { get; set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -111,7 +127,7 @@ public sealed class LlamaResponseGeneratorTests
             {
                 using var json = JsonDocument.Parse(body);
                 var count = json.RootElement.GetProperty("messages").GetArrayLength();
-                return Json(JsonSerializer.Serialize(new { input_tokens = count > MaxMessages ? 8192 : 20 }));
+                return Json(JsonSerializer.Serialize(new { input_tokens = TokenCount ?? (count > MaxMessages ? 8192 : 20) }));
             }
             if (path == "/v1/chat/completions")
                 return FailChat ? new HttpResponseMessage(HttpStatusCode.InternalServerError) :
