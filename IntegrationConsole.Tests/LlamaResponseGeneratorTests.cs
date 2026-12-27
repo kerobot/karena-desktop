@@ -32,6 +32,10 @@ public sealed class LlamaResponseGeneratorTests
         Assert.Equal(0.9, json.RootElement.GetProperty("top_p").GetDouble());
         Assert.Equal(1.05, json.RootElement.GetProperty("repeat_penalty").GetDouble());
         Assert.Equal(256, json.RootElement.GetProperty("max_tokens").GetInt32());
+        Assert.Equal("none", json.RootElement.GetProperty("reasoning_effort").GetString());
+        Assert.False(json.RootElement.GetProperty("chat_template_kwargs").GetProperty("enable_thinking").GetBoolean());
+        using var countRequest = JsonDocument.Parse(handler.Requests.Last(r => r.Path.EndsWith("/input_tokens")).Body);
+        Assert.Equal("none", countRequest.RootElement.GetProperty("reasoning_effort").GetString());
     }
 
     [Fact]
@@ -103,14 +107,104 @@ public sealed class LlamaResponseGeneratorTests
         Assert.Empty(handler.Requests);
     }
 
+    [Fact]
+    public async Task UsesContentRatherThanReasoningAndAcceptsLengthFinish()
+    {
+        var handler = new FakeServer();
+        handler.ChatResponses.Enqueue("""{"choices":[{"finish_reason":"length","message":{"content":"こんにちは！","reasoning_content":"private reasoning"}}]}""");
+        var logs = new List<string>();
+        using var generator = new LlamaResponseGenerator("llm-test", client: new HttpClient(handler), log: logs.Add);
+        var response = await generator.GenerateAsync(Incoming("hello"), CancellationToken.None);
+        Assert.Equal("こんにちは！", response.Text);
+        Assert.Empty(logs);
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("\"\"")]
+    [InlineData("\"   \"")]
+    public async Task RetriesEmptyContentWithoutSpeakingOrLoggingReasoning(string content)
+    {
+        var handler = new FakeServer();
+        handler.ChatResponses.Enqueue("""{"choices":[{"finish_reason":"length","message":{"content":""" + content +
+            ""","reasoning_content":"private reasoning"}}]}""");
+        handler.ChatResponses.Enqueue("""{"choices":[{"finish_reason":"stop","message":{"content":"やっほー！"}}]}""");
+        var logs = new List<string>();
+        using var generator = new LlamaResponseGenerator("llm-test", client: new HttpClient(handler), log: logs.Add);
+        var response = await generator.GenerateAsync(Incoming("private input"), CancellationToken.None);
+        Assert.Equal("やっほー！", response.Text);
+        Assert.Equal(2, handler.Requests.Count(r => r.Path == "/v1/chat/completions"));
+        var log = Assert.Single(logs);
+        Assert.Contains("InvalidDataException", log);
+        Assert.Contains("no usable response content", log);
+        Assert.Contains("reasoning_content=string", log);
+        Assert.Contains("finish_reason=length", log);
+        Assert.Contains("Stack:", log);
+        Assert.Contains("ParseResponse", log);
+        Assert.DoesNotContain("private reasoning", log);
+        Assert.DoesNotContain("private input", log);
+        Assert.DoesNotContain("llm-test", log);
+    }
+
+    [Fact]
+    public async Task RetryHttpFailureUsesFallbackWithoutRecordingTurn()
+    {
+        var handler = new FakeServer { FailChatAfter = 1 };
+        handler.ChatResponses.Enqueue("""{"choices":[{"finish_reason":"length","message":{"content":null,"reasoning_content":"private reasoning"}}]}""");
+        var logs = new List<string>();
+        using var generator = new LlamaResponseGenerator("llm-test", client: new HttpClient(handler), log: logs.Add);
+        var result = await generator.GenerateAsync(Incoming("hello"), CancellationToken.None);
+        Assert.Contains("もう一度", result.Text);
+        Assert.Contains(logs, log => log.Contains("retry failed"));
+        handler.FailChatAfter = null;
+        await generator.GenerateAsync(Incoming("next"), CancellationToken.None);
+        using var chat = JsonDocument.Parse(handler.Requests.Last(r => r.Path == "/v1/chat/completions").Body);
+        Assert.Equal(2, chat.RootElement.GetProperty("messages").GetArrayLength());
+    }
+
+    [Theory]
+    [InlineData("""{"choices":[{"finish_reason":"stop","message":{"content":null,"reasoning_content":"private reasoning"}}]}""", 2)]
+    [InlineData("""{"choices":[{"finish_reason":"content_filter","message":{"content":"private answer"}}]}""", 1)]
+    [InlineData("""{"choices":[{"finish_reason":"tool_calls","message":{"content":null}}]}""", 1)]
+    [InlineData("""{"choices":[]}""", 1)]
+    [InlineData("""{"choices":[{"message":{"content":{"secret":"private answer"}}}]}""", 2)]
+    [InlineData("""{"choices":"private answer"}""", 1)]
+    [InlineData("""{"choices":[{"finish_reason":"private answer","message":{"content":null}}]}""", 2)]
+    [InlineData("""{"choices":[{"message":{"content":"private answer"}""", 1)]
+    public async Task FallsBackSafelyAndDoesNotSaveFailedTurn(string body, int expectedCalls)
+    {
+        var handler = new FakeServer { DefaultChatResponse = body };
+        var logs = new List<string>();
+        using var generator = new LlamaResponseGenerator("llm-test", client: new HttpClient(handler), log: logs.Add);
+        var response = await generator.GenerateAsync(Incoming("private input"), CancellationToken.None);
+        Assert.Contains("もう一度", response.Text);
+        Assert.Equal(expectedCalls, handler.Requests.Count(r => r.Path == "/v1/chat/completions"));
+        Assert.All(logs, log =>
+        {
+            Assert.Contains("InvalidDataException:", log);
+            Assert.Contains("Format:", log);
+            Assert.Contains("Stack:", log);
+            Assert.DoesNotContain("private", log);
+            Assert.DoesNotContain("llm-test", log);
+        });
+        Assert.NotEmpty(logs);
+        handler.DefaultChatResponse = """{"choices":[{"finish_reason":"stop","message":{"content":"元気！"}}]}""";
+        await generator.GenerateAsync(Incoming("next"), CancellationToken.None);
+        using var chat = JsonDocument.Parse(handler.Requests.Last(r => r.Path == "/v1/chat/completions").Body);
+        Assert.Equal(2, chat.RootElement.GetProperty("messages").GetArrayLength());
+    }
+
     private static Utterance Incoming(string text) => new() { Id = Guid.NewGuid(), Text = text, Direction = "ear" };
 
     private sealed class FakeServer : HttpMessageHandler
     {
         public readonly List<(string Path, string? Authorization, string Body)> Requests = [];
         public bool FailChat { get; set; }
+        public int? FailChatAfter { get; set; }
         public int MaxMessages { get; set; } = int.MaxValue;
         public int? TokenCount { get; set; }
+        public Queue<string> ChatResponses { get; } = new();
+        public string DefaultChatResponse { get; set; } = """{"choices":[{"message":{"content":"元気だよ！"}}]}""";
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -130,8 +224,9 @@ public sealed class LlamaResponseGeneratorTests
                 return Json(JsonSerializer.Serialize(new { input_tokens = TokenCount ?? (count > MaxMessages ? 8192 : 20) }));
             }
             if (path == "/v1/chat/completions")
-                return FailChat ? new HttpResponseMessage(HttpStatusCode.InternalServerError) :
-                    Json("""{"choices":[{"message":{"content":"元気だよ！"}}]}""");
+                return FailChat || (FailChatAfter.HasValue && Requests.Count(r => r.Path == path) > FailChatAfter) ?
+                    new HttpResponseMessage(HttpStatusCode.InternalServerError) :
+                    Json(ChatResponses.Count > 0 ? ChatResponses.Dequeue() : DefaultChatResponse);
             throw new InvalidOperationException(path);
         }
 
