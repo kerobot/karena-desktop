@@ -333,7 +333,7 @@ internal sealed class EarListener(
         ConsoleLog.Write(bridgeMode ? "bridge" : "response",
             bridgeMode
                 ? $"sent id {utterance.Id}; received id {response.Id}; round trip {responseTimer.Elapsed.TotalMilliseconds:F0} ms"
-                : $"echo id {response.Id}; generation {responseTimer.Elapsed.TotalMilliseconds:F0} ms",
+                : $"response id {response.Id}; generation {responseTimer.Elapsed.TotalMilliseconds:F0} ms",
             ConsoleColor.Blue);
 
         SpeakResponse playback;
