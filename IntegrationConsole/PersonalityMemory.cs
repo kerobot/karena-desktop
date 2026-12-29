@@ -110,6 +110,8 @@ public sealed class PersonalityMemory
             using var document = ParseSummaryDocument(json);
             var root = document.RootElement;
             var summary = ReadBoundedString(root, "summary", 4000);
+            if (summary is not null)
+                summary = SummaryText.Clean(summary);
             if (string.IsNullOrWhiteSpace(summary))
                 throw new InvalidDataException("Summary response did not contain usable text.");
             var nextState = ReadStateUpdate(root, _state);
@@ -159,6 +161,7 @@ public sealed class PersonalityMemory
 
     private string BuildSummaryRequest() =>
         "これまでの会話を日本語で短く要約し、逐語録ではなく事実・約束・感情や関係性の変化を記録してください。" +
+        "summaryには" + SummaryText.OutputInstruction +
         "JSONのみで {\"summary\":\"...\",\"state\":{\"intimacy\":数値,\"experienceStage\":\"new|familiar|close|bonded\"," +
         "\"likes\":[\"...\"],\"dislikes\":[\"...\"],\"shynessInterestBalance\":数値,\"notes\":\"...\"}} を返してください。" +
         "親密度と恥ずかしさ・興味の値は現在値から上下それぞれ最大1だけ変えてください。経験段階は一度に一段階までです。" +

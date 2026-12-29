@@ -13,6 +13,9 @@ public sealed class LlamaResponseGenerator : IStreamingResponseGenerator, IDispo
     private const int ContextSize = 8192;
     private const int MaxResponseTokens = 256;
     private const int TokenMargin = 32;
+    private const int DefaultHistoryCompressionThreshold = 3000;
+    private const int DefaultHistoryRecentTurns = 6;
+    private const string CompressedHistoryPrefix = "これまでの会話の要約：";
     private const string FallbackResponse = "ごめんね、うまく返事できなかった。もう一度話してね。";
     private const string Persona = "あなたはデスクトップに住むカレナ。太陽のように元気いっぱいでしっかり者。知識豊富でオタク文化やネットミームにも詳しく、けろのことが大好き。音声で聞きやすい自然な日本語で、短く1〜3文で答えて。";
     private static readonly Regex LookRequest = new(@"(?:見て|みて)(?:[、。！？!?\s]|$|ください|くれる|ほしい|欲しい|よ|ね)", RegexOptions.CultureInvariant);
@@ -21,20 +24,40 @@ public sealed class LlamaResponseGenerator : IStreamingResponseGenerator, IDispo
     private readonly string? _eyeToken;
     private readonly Action<string> _log;
     private readonly PersonalityMemory? _memory;
+    private readonly bool _historyCompressionEnabled;
+    private readonly int _historyCompressionThreshold;
+    private readonly int _historyRecentTurns;
+    private readonly CancellationTokenSource _compressionCancellation = new();
     public bool StreamingEnabled { get; }
     private readonly List<Message> _history = [];
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly object _compressionSync = new();
     private readonly Uri _baseAddress = new("http://127.0.0.1:8080/");
+    private Task? _compressionTask;
+    private bool _compressionRunning;
+    private bool _compressionRequested;
 
     public LlamaResponseGenerator(string token, string? eyeToken = null, HttpClient? client = null,
-        Action<string>? log = null, bool streamingEnabled = true, PersonalityMemory? memory = null)
+        Action<string>? log = null, bool streamingEnabled = true, PersonalityMemory? memory = null,
+        bool? historyCompressionEnabled = null, int? historyCompressionThreshold = null,
+        int? historyRecentTurns = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(token);
+        if (historyCompressionThreshold is < 1 or > ContextSize)
+            throw new ArgumentOutOfRangeException(nameof(historyCompressionThreshold));
+        if (historyRecentTurns is < 1 or > 100)
+            throw new ArgumentOutOfRangeException(nameof(historyRecentTurns));
         _token = token;
         _eyeToken = eyeToken;
         _log = log ?? (message => ConsoleLog.Write("response", message, ConsoleColor.Yellow));
         _memory = memory;
         StreamingEnabled = streamingEnabled;
+        _historyCompressionEnabled = historyCompressionEnabled ??
+            ReadBooleanEnvironment("INTEGRATION_HISTORY_COMPRESSION", true);
+        _historyCompressionThreshold = historyCompressionThreshold ??
+            ReadIntegerEnvironment("INTEGRATION_HISTORY_COMPRESSION_TOKENS", DefaultHistoryCompressionThreshold, 1, ContextSize);
+        _historyRecentTurns = historyRecentTurns ??
+            ReadIntegerEnvironment("INTEGRATION_HISTORY_RECENT_TURNS", DefaultHistoryRecentTurns, 1, 100);
         _client = client ?? new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false })
         {
             Timeout = TimeSpan.FromMinutes(3)
@@ -71,7 +94,7 @@ public sealed class LlamaResponseGenerator : IStreamingResponseGenerator, IDispo
                     break;
                 if (retained.Count == 0)
                     throw new InvalidDataException("The utterance exceeds the context budget.");
-                retained.RemoveRange(0, 2);
+                RemoveOldestHistoryUnit(retained);
             }
 
             string? text = null;
@@ -134,6 +157,7 @@ public sealed class LlamaResponseGenerator : IStreamingResponseGenerator, IDispo
             _history.AddRange(retained);
             _history.Add(user);
             _history.Add(new Message("assistant", text));
+            ScheduleHistoryCompression();
             return new Utterance { Id = incoming.Id, Timestamp = DateTimeOffset.UtcNow, Direction = "mouth", Text = text };
         }
         catch (InvalidDataException exception)
@@ -291,7 +315,7 @@ public sealed class LlamaResponseGenerator : IStreamingResponseGenerator, IDispo
                 return requestMessages;
             if (retained.Count == 0)
                 throw new InvalidDataException("The utterance exceeds the context budget.");
-            retained.RemoveRange(0, 2);
+            RemoveOldestHistoryUnit(retained);
         }
     }
 
@@ -301,6 +325,7 @@ public sealed class LlamaResponseGenerator : IStreamingResponseGenerator, IDispo
         _history.AddRange(retained);
         _history.Add(user);
         _history.Add(new Message("assistant", text));
+        ScheduleHistoryCompression();
     }
 
     private static Utterance CreateResponse(Utterance incoming, string text) => new()
@@ -417,6 +442,15 @@ public sealed class LlamaResponseGenerator : IStreamingResponseGenerator, IDispo
 
     public async Task CompleteConversationAsync(CancellationToken cancellationToken)
     {
+        try
+        {
+            await WaitForHistoryCompressionAsync(cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            _log("History compression wait cancelled before conversation summary.");
+            return;
+        }
         if (_memory is not { IsEnabled: true } || _history.Count == 0)
             return;
         try
@@ -452,7 +486,7 @@ public sealed class LlamaResponseGenerator : IStreamingResponseGenerator, IDispo
                         break;
                     if (retained.Count < 2)
                         throw new InvalidDataException("The conversation exceeds the summary context budget.");
-                    retained.RemoveRange(0, 2);
+                    RemoveOldestHistoryUnit(retained);
                 }
 
                 using var request = CreateRequest("v1/chat/completions", new
@@ -478,6 +512,229 @@ public sealed class LlamaResponseGenerator : IStreamingResponseGenerator, IDispo
     }
 
     private string SystemPrompt => _memory is { IsEnabled: true } ? _memory.SystemPrompt : Persona;
+
+    private static bool ReadBooleanEnvironment(string name, bool defaultValue)
+    {
+        var value = Environment.GetEnvironmentVariable(name);
+        return value is null ? defaultValue :
+            !string.Equals(value, "0", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(value, "false", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static int ReadIntegerEnvironment(string name, int defaultValue, int minimum, int maximum)
+    {
+        var value = Environment.GetEnvironmentVariable(name);
+        if (value is null)
+            return defaultValue;
+        if (!int.TryParse(value, out var parsed) || parsed < minimum || parsed > maximum)
+            throw new ArgumentException($"{name} must be an integer between {minimum} and {maximum}.");
+        return parsed;
+    }
+
+    private void ScheduleHistoryCompression()
+    {
+        if (!_historyCompressionEnabled)
+            return;
+        lock (_compressionSync)
+        {
+            if (_compressionRunning)
+            {
+                _compressionRequested = true;
+                return;
+            }
+            _compressionRunning = true;
+            _compressionTask = RunHistoryCompressionAsync();
+        }
+    }
+
+    private async Task RunHistoryCompressionAsync()
+    {
+        try
+        {
+            while (true)
+            {
+                lock (_compressionSync)
+                    _compressionRequested = false;
+                await CompressHistoryOnceAsync(_compressionCancellation.Token);
+                lock (_compressionSync)
+                {
+                    if (_compressionRequested)
+                        continue;
+                    _compressionRunning = false;
+                    return;
+                }
+            }
+        }
+        catch (OperationCanceledException) when (_compressionCancellation.IsCancellationRequested)
+        {
+            lock (_compressionSync)
+                _compressionRunning = false;
+        }
+    }
+
+    private async Task CompressHistoryOnceAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            List<Message> snapshot;
+            await _gate.WaitAsync(cancellationToken);
+            try
+            {
+                snapshot = [.. _history];
+            }
+            finally
+            {
+                _gate.Release();
+            }
+
+            var prefixEnd = GetRecentHistoryStart(snapshot, _historyRecentTurns);
+            if (prefixEnd == 0)
+                return;
+            var beforeTokens = await CountHistoryTokensAsync(snapshot, cancellationToken);
+            if (beforeTokens <= _historyCompressionThreshold)
+                return;
+
+            var oldMessages = snapshot.Take(prefixEnd).ToList();
+            var prompt = new Message("user",
+                "ここまでの会話を、事実・約束・感情や関係性の変化・進行中の話題が残るよう日本語で簡潔に要約してください。" +
+                "逐語録や細かな言い換えは避け、人物像・現在の状態・この会話の前提と矛盾する内容を追加しないでください。" +
+                SummaryText.OutputInstruction);
+            var requestMessages = new List<object> { new { role = "system", content = SystemPrompt } };
+            requestMessages.AddRange(oldMessages.Select(message =>
+                (object)new { role = message.Role, content = message.Content }));
+            requestMessages.Add(new { role = prompt.Role, content = prompt.Content });
+
+            var timer = Stopwatch.StartNew();
+            string summary;
+            using (var request = CreateRequest("v1/chat/completions", new
+            {
+                model = "local-model",
+                messages = requestMessages,
+                temperature = 0.2,
+                max_tokens = 512,
+                stream = false,
+                reasoning_effort = "none",
+                chat_template_kwargs = new { enable_thinking = false }
+            }))
+            using (var response = await _client.SendAsync(request, cancellationToken))
+            {
+                response.EnsureSuccessStatusCode();
+                using var json = await ReadChatResponseAsync(response, cancellationToken);
+                summary = SummaryText.Clean(ParseResponse(json.RootElement, out _, out _));
+            }
+            if (string.IsNullOrWhiteSpace(summary))
+                throw new InvalidDataException("The LLM returned no usable history summary.");
+
+            var replacement = new List<Message> { new("assistant", CompressedHistoryPrefix + summary) };
+            replacement.AddRange(snapshot.Skip(prefixEnd));
+            var afterTokens = await CountHistoryTokensAsync(replacement, cancellationToken);
+
+            await _gate.WaitAsync(cancellationToken);
+            try
+            {
+                if (!HistoryStartsWith(_history, snapshot, prefixEnd))
+                {
+                    _log("History compression was discarded because the history changed before replacement.");
+                    return;
+                }
+
+                replacement = [new Message("assistant", CompressedHistoryPrefix + summary)];
+                replacement.AddRange(_history.Skip(prefixEnd));
+                _history.Clear();
+                _history.AddRange(replacement);
+            }
+            finally
+            {
+                _gate.Release();
+            }
+
+            timer.Stop();
+            _log($"History compressed: {beforeTokens} -> {afterTokens} tokens in " +
+                $"{timer.Elapsed.TotalMilliseconds:F0} ms. Summary: {summary}");
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception)
+        {
+            _log($"History compression failed ({exception.GetType().Name}); falling back to recent raw turns.");
+            await ApplyCompressionFallbackAsync(cancellationToken);
+        }
+    }
+
+    private async Task ApplyCompressionFallbackAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await _gate.WaitAsync(cancellationToken);
+            try
+            {
+                var start = GetRecentHistoryStart(_history, _historyRecentTurns);
+                if (start > 0)
+                    _history.RemoveRange(0, start);
+            }
+            finally
+            {
+                _gate.Release();
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
+    }
+
+    private async Task<int> CountHistoryTokensAsync(IReadOnlyList<Message> history,
+        CancellationToken cancellationToken)
+    {
+        var messages = new List<object> { new { role = "system", content = SystemPrompt } };
+        messages.AddRange(history.Select(message => (object)new { role = message.Role, content = message.Content }));
+        var count = await CountTokensAsync(messages.ToArray(), cancellationToken);
+        if (count < 0)
+            throw new InvalidDataException("The LLM returned an invalid token count.");
+        return count;
+    }
+
+    private static int GetRecentHistoryStart(IReadOnlyList<Message> history, int recentTurns)
+    {
+        var userMessages = history.Select((message, index) => (message, index))
+            .Where(item => item.message.Role == "user").Select(item => item.index).ToArray();
+        return userMessages.Length <= recentTurns ? 0 : userMessages[^recentTurns];
+    }
+
+    private static bool HistoryStartsWith(IReadOnlyList<Message> history, IReadOnlyList<Message> snapshot,
+        int count)
+    {
+        if (history.Count < count)
+            return false;
+        for (var index = 0; index < count; index++)
+            if (history[index] != snapshot[index])
+                return false;
+        return true;
+    }
+
+    private static void RemoveOldestHistoryUnit(List<Message> history)
+    {
+        var count = history.Count > 0 && history[0].Role == "assistant" &&
+            history[0].Content.StartsWith(CompressedHistoryPrefix, StringComparison.Ordinal) ? 1 : 2;
+        history.RemoveRange(0, Math.Min(count, history.Count));
+    }
+
+    private async Task WaitForHistoryCompressionAsync(CancellationToken cancellationToken)
+    {
+        while (true)
+        {
+            Task? task;
+            lock (_compressionSync)
+                task = _compressionTask;
+            if (task is null)
+                return;
+            await task.WaitAsync(cancellationToken);
+            lock (_compressionSync)
+                if (ReferenceEquals(task, _compressionTask) && !_compressionRunning)
+                    return;
+        }
+    }
 
     private string Sanitize(string text)
     {

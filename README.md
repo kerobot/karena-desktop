@@ -36,6 +36,8 @@ llama-server -m <モデルパス> -dev Vulkan0 -ngl 99 -c 8192 --parallel 1 -ctk
 
 プロセス終了時に脳が会話を要約し、逐語録ではなく事実・約束・関係性の変化を `summaries.jsonl` に追記します。起動時は既定で直近3件を人格プロンプトへ追加します。`INTEGRATION_MEMORY_SUMMARY_COUNT` で0～20件に変更できます。要約生成に失敗しても会話は継続し、失敗をログに残します。関係性の状態更新は要約と同時に行い、親密度と恥ずかしさ・興味は一回につき最大1、経験段階は一段階までの変化に制限します。
 
+長い会話では、既定で履歴が3000トークンを超えると古い部分を非同期で要約し、直近6往復をそのまま残します。この短期要約はセッション内だけで、記憶ファイルには保存しません。終了時の長期要約には圧縮後の履歴を使います。閾値・保持往復数の変更と無効化には、次の環境変数を使用します。
+
 `--bridge` モードでも手動編集した状態に応じた style-caption を使いますが、会話要約は直接 LLM を使う通常モードの終了時のみ生成します。
 
 `state.json` の親密度に応じて `humidity.json` の style-caption とタグ強度上限を選びます。応答タグは同ファイル内の `tagStrengths` の許可リストと上限で検証し、許可されないタグは読み上げ前に除去します。固定モードの参照音声・voice-caption・seed `371262051296519782` は変わらず、style-caption のみ切り替わります。`INTEGRATION_MEMORY=0`（または `false`）で従来の人格・声・応答タグ処理に戻せます。保存場所は `INTEGRATION_MEMORY_DIR` で変更できます。
@@ -108,6 +110,9 @@ Invoke-WebRequest "http://127.0.0.1:9880/v1/irodori/synthesize" -Method Post `
 | `MOUTH_GUARD_TAIL_MS` | MouthSpike | `1500` | 0～60000 ミリ秒。実際の再生終了後もガードを維持する時間。 |
 | `MOUTH_SPIKE_SENTENCE_STREAMING` | MouthSpike | `1` | `1`: 文単位で先読み再生、`0`: 全文合成。 |
 | `INTEGRATION_BRAIN_STREAMING` | IntegrationConsole | `1` | `0` または `false` で脳のトークンストリーミングを無効化し、全文生成後に口へ渡す。 |
+| `INTEGRATION_HISTORY_COMPRESSION` | IntegrationConsole | `1` | `0` または `false` で短期会話履歴の非同期要約圧縮を無効化。 |
+| `INTEGRATION_HISTORY_COMPRESSION_TOKENS` | IntegrationConsole | `3000` | 1～8192。システムプロンプトを含む履歴トークン数がこの値を超えると古い会話を圧縮。 |
+| `INTEGRATION_HISTORY_RECENT_TURNS` | IntegrationConsole | `6` | 1～100。圧縮時に直近に残す会話の往復数。 |
 | `EAR_VAD_THRESHOLD` | IntegrationConsole | `0.65` | 0～1。Silero の発話確率がこの値以上のフレームを発話として扱う。小数点は `.`。 |
 | `EAR_MIN_SPEECH_MS` | IntegrationConsole | `450` | 0～60000 ミリ秒。通常区間のVAD有声フレーム合計の最小値（パディングと無音を除く）。誤検出の抑制は主にno-speech判定と再生ガードが担います。 |
 | `EAR_MIN_WAKE_ONLY_SPEECH_MS` | IntegrationConsole | `900` | 0～60000 ミリ秒。「カレナ」だけの認識に要求する有声時間。短い残響・誤認識で起動しにくくする。 |
