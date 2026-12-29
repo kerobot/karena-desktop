@@ -5,3 +5,5 @@
 *.gguf
 *.wav
 *.log
+/memory/
+/IntegrationConsole/memory/

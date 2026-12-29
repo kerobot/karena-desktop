@@ -20,18 +20,20 @@ public sealed class LlamaResponseGenerator : IStreamingResponseGenerator, IDispo
     private readonly string _token;
     private readonly string? _eyeToken;
     private readonly Action<string> _log;
+    private readonly PersonalityMemory? _memory;
     public bool StreamingEnabled { get; }
     private readonly List<Message> _history = [];
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly Uri _baseAddress = new("http://127.0.0.1:8080/");
 
     public LlamaResponseGenerator(string token, string? eyeToken = null, HttpClient? client = null,
-        Action<string>? log = null, bool streamingEnabled = true)
+        Action<string>? log = null, bool streamingEnabled = true, PersonalityMemory? memory = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(token);
         _token = token;
         _eyeToken = eyeToken;
         _log = log ?? (message => ConsoleLog.Write("response", message, ConsoleColor.Yellow));
+        _memory = memory;
         StreamingEnabled = streamingEnabled;
         _client = client ?? new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false })
         {
@@ -50,7 +52,7 @@ public sealed class LlamaResponseGenerator : IStreamingResponseGenerator, IDispo
             object[] requestMessages;
             while (true)
             {
-                List<Message> messages = [new Message("system", Persona), .. retained, user];
+                List<Message> messages = [new Message("system", SystemPrompt), .. retained, user];
                 requestMessages = messages.Select(m => (object)new { role = m.Role, content = (object)m.Content }).ToArray();
                 if (image is not null)
                     requestMessages[^1] = new
@@ -110,7 +112,9 @@ public sealed class LlamaResponseGenerator : IStreamingResponseGenerator, IDispo
                     try
                     {
                         using var json = await ReadChatResponseAsync(response, cancellationToken);
-                        text = ParseResponse(json.RootElement, out format, out retry);
+                        text = Sanitize(ParseResponse(json.RootElement, out format, out retry));
+                        if (string.IsNullOrWhiteSpace(text))
+                            throw new InvalidDataException("The LLM returned no usable response content.");
                         break;
                     }
                     catch (InvalidDataException exception)
@@ -162,6 +166,7 @@ public sealed class LlamaResponseGenerator : IStreamingResponseGenerator, IDispo
             var retained = new List<Message>(_history);
             var requestMessages = await PrepareMessagesAsync(incoming, user, image, retained, cancellationToken);
             var timer = Stopwatch.StartNew();
+            var tagFilter = _memory?.IsEnabled == true ? _memory.CreateTagFilter() : null;
             for (var attempt = 0; attempt < 2; attempt++)
             {
                 var generated = new StringBuilder();
@@ -189,6 +194,10 @@ public sealed class LlamaResponseGenerator : IStreamingResponseGenerator, IDispo
                     {
                         if (content.Length == 0)
                             return;
+                        if (tagFilter is not null)
+                            content = tagFilter.Append(content);
+                        if (content.Length == 0)
+                            return;
                         firstTokenMilliseconds ??= timer.Elapsed.TotalMilliseconds;
                         generated.Append(content);
                         foreach (var sentence in sentenceBuffer.Append(content))
@@ -198,6 +207,19 @@ public sealed class LlamaResponseGenerator : IStreamingResponseGenerator, IDispo
                         }
                     }, cancellationToken);
 
+                    if (tagFilter is not null)
+                    {
+                        var trailing = tagFilter.Complete();
+                        generated.Append(trailing);
+                        if (trailing.Length > 0)
+                        {
+                            foreach (var sentence in sentenceBuffer.Append(trailing))
+                            {
+                                firstSentenceMilliseconds ??= timer.Elapsed.TotalMilliseconds;
+                                await onSentence(sentence, cancellationToken);
+                            }
+                        }
+                    }
                     var remainder = sentenceBuffer.Complete();
                     if (remainder is not null)
                     {
@@ -209,6 +231,7 @@ public sealed class LlamaResponseGenerator : IStreamingResponseGenerator, IDispo
 
                     var responseUtterance = CreateResponse(incoming, generated.ToString());
                     SaveHistory(retained, user, responseUtterance.Text);
+                    LogUsedTags(tagFilter?.UsedTags ?? []);
                     timer.Stop();
                     return new StreamingGenerationResult(responseUtterance,
                         firstTokenMilliseconds ?? timer.Elapsed.TotalMilliseconds,
@@ -249,7 +272,7 @@ public sealed class LlamaResponseGenerator : IStreamingResponseGenerator, IDispo
     {
         while (true)
         {
-            List<Message> messages = [new Message("system", Persona), .. retained, user];
+            List<Message> messages = [new Message("system", SystemPrompt), .. retained, user];
             object[] requestMessages = messages.Select(m => (object)new { role = m.Role, content = (object)m.Content }).ToArray();
             if (image is not null)
                 requestMessages[^1] = new
@@ -390,6 +413,85 @@ public sealed class LlamaResponseGenerator : IStreamingResponseGenerator, IDispo
         if (finishReason is "content_filter" or "tool_calls" || string.IsNullOrWhiteSpace(text))
             throw new InvalidDataException("The LLM returned no usable response content.");
         return text;
+    }
+
+    public async Task CompleteConversationAsync(CancellationToken cancellationToken)
+    {
+        if (_memory is not { IsEnabled: true } || _history.Count == 0)
+            return;
+        try
+        {
+            await _gate.WaitAsync(cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            _log("Conversation summary skipped because shutdown timed out.");
+            return;
+        }
+        try
+        {
+            await _memory.SaveConversationAsync(async (summaryPrompt, token) =>
+            {
+                var retained = new List<Message>(_history);
+                var user = new Message("user", summaryPrompt);
+                object[] messages;
+                while (true)
+                {
+                    var chat = new List<Message> { new("system", SystemPrompt) };
+                    chat.AddRange(retained);
+                    chat.Add(user);
+                    messages = chat.Select(message => (object)new
+                    {
+                        role = message.Role,
+                        content = message.Content
+                    }).ToArray();
+                    var tokens = await CountTokensAsync(messages, token);
+                    if (tokens < 0)
+                        throw new InvalidDataException("The LLM returned an invalid token count.");
+                    if (tokens <= ContextSize - 512 - TokenMargin)
+                        break;
+                    if (retained.Count < 2)
+                        throw new InvalidDataException("The conversation exceeds the summary context budget.");
+                    retained.RemoveRange(0, 2);
+                }
+
+                using var request = CreateRequest("v1/chat/completions", new
+                {
+                    model = "local-model",
+                    messages,
+                    temperature = 0.2,
+                    max_tokens = 512,
+                    stream = false,
+                    reasoning_effort = "none",
+                    chat_template_kwargs = new { enable_thinking = false }
+                });
+                using var response = await _client.SendAsync(request, token);
+                response.EnsureSuccessStatusCode();
+                using var json = await ReadChatResponseAsync(response, token);
+                return ParseResponse(json.RootElement, out _, out _);
+            }, cancellationToken);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private string SystemPrompt => _memory is { IsEnabled: true } ? _memory.SystemPrompt : Persona;
+
+    private string Sanitize(string text)
+    {
+        if (_memory?.IsEnabled != true)
+            return text;
+        var filtered = _memory.FilterResponse(text, out var tags);
+        LogUsedTags(tags);
+        return filtered;
+    }
+
+    private void LogUsedTags(IReadOnlyCollection<string> tags)
+    {
+        if (_memory?.IsEnabled == true && tags.Count > 0)
+            _log($"Tagged response (humidity {_memory.CurrentHumidityLevel}): {string.Join(" ", tags)}");
     }
 
     private static JsonElement Property(JsonElement element, string name) =>

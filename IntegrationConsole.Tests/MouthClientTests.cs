@@ -60,6 +60,23 @@ public sealed class MouthClientTests
         Assert.Equal($"POST /speak request {handler.Body}", Assert.Single(logs));
     }
 
+    [Fact]
+    public async Task SpeakAsync_UsesConfiguredStyleWithoutChangingFixedVoiceOrSeed()
+    {
+        const string style = "親密で柔らかく話す。";
+        using var handler = new SpeakHandler();
+        using var client = new MouthClient("test-token", httpClient: new HttpClient(handler),
+            styleCaption: style, log: _ => { });
+
+        await client.SpeakAsync(Guid.NewGuid(), DateTimeOffset.UtcNow, "こんにちは", CancellationToken.None);
+
+        using var request = JsonDocument.Parse(handler.Body!);
+        Assert.Equal(style, request.RootElement.GetProperty("styleCaption").GetString());
+        Assert.Equal(VoiceSettings.DefaultVoiceCaption,
+            request.RootElement.GetProperty("voiceCaption").GetString());
+        Assert.Equal(VoiceSettings.DefaultSeed, request.RootElement.GetProperty("seed").GetUInt64());
+    }
+
     private sealed class SpeakHandler : HttpMessageHandler
     {
         public string? Path { get; private set; }
