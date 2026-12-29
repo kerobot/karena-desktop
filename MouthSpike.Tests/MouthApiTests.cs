@@ -12,6 +12,21 @@ public sealed class MouthApiTests
     private const string Token = "test-only-api-token";
 
     [Fact]
+    public async Task Speak_IntermediateSynthesisFailureReturnsServiceUnavailable()
+    {
+        using var guard = new SpeechActivityGuard(_ => { });
+        await using var queue = new SpeechPlaybackQueue(new FailingSecondTtsClient(), new FakeAudioPlayer(), guard);
+        var service = new MouthApiService(queue, guard, Token);
+        var context = NewContext(new SpeakRequest(Guid.NewGuid(), DateTimeOffset.UtcNow,
+            "1111111111111111111。2222222222222222222！終わり。"));
+
+        await service.HandleSpeakAsync(context);
+
+        Assert.Equal(StatusCodes.Status503ServiceUnavailable, context.Response.StatusCode);
+        Assert.True(guard.IsSpeaking);
+    }
+
+    [Fact]
     public async Task Speak_FixedAndRandomRequestsSelectReferencePerUtterance()
     {
         var path = Path.GetTempFileName();
@@ -277,6 +292,15 @@ public sealed class MouthApiTests
             return SynthesizeAsync(text, cancellationToken);
         }
 
+    }
+
+    private sealed class FailingSecondTtsClient : ITextToSpeechClient
+    {
+        private int _count;
+        public Task<byte[]> SynthesizeAsync(string text, CancellationToken cancellationToken = default) =>
+            ++_count == 2
+                ? Task.FromException<byte[]>(new InvalidOperationException("Synthesis failed."))
+                : Task.FromResult(new byte[] { 1, 2, 3 });
     }
 
     private sealed class RecordingHandler : HttpMessageHandler

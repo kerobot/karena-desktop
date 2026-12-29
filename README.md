@@ -38,7 +38,9 @@ llama-server -m <モデルパス> -dev Vulkan0 -ngl 99 -c 8192 --parallel 1 -ctk
 
 既定は**固定モード**です。下記の手順で作った参照音声、seed `371262051296519782`、style-caption「明るく元気に、親しみを込めて話す。好きな人と話すときは少し甘く、照れたような柔らかさが混じる。」を使います。参照音声の生成時とランダム探索時は voice-caption「アニメっぽい元気で明るい女の子の声。少し高めだが高すぎない。」を使います。これは `MouthSpike --serve` を含む既定条件です。
 
-CLIと口APIサーバーは同じ `IrodoriTtsClient` を使用し、統合コンソールは口APIを通じて同じ合成経路に到達します。各入口での優先順位は **CLI オプションまたは `/speak` リクエスト > MouthSpike 環境変数 > 固定既定値**です。環境変数は `IRODORI_TTS_VOICE_CAPTION`、`IRODORI_TTS_STYLE_CAPTION`、`IRODORI_TTS_SEED` を MouthSpike プロセスに設定します。seedを整数で指定すると固定され、`random` は合成ごとにランダムseedを生成します。API は `voiceCaption`、`styleCaption`、整数の `seed` または `randomSeed: true` を受け付けます。`randomSeed: true` と `seed` の同時指定はエラーです。
+CLIと口APIサーバーは同じ `IrodoriTtsClient` を使用し、統合コンソールは口APIを通じて同じ合成経路に到達します。各入口での優先順位は **CLI オプションまたは `/speak` リクエスト > MouthSpike 環境変数 > 固定既定値**です。環境変数は `IRODORI_TTS_VOICE_CAPTION`、`IRODORI_TTS_STYLE_CAPTION`、`IRODORI_TTS_SEED` を MouthSpike プロセスに設定します。seedを整数で指定すると固定され、`random` は発話ごとにランダムseedを生成します。API は `voiceCaption`、`styleCaption`、整数の `seed` または `randomSeed: true` を受け付けます。`randomSeed: true` と `seed` の同時指定はエラーです。
+
+既定では文章を句読点・改行で分割し、短い文は約20文字以上になるまで結合します。最初のチャンクから再生し、次のチャンクを一つだけ先行合成します。全チャンクで同じ声の条件を使い、発話中のガードはチャンク間も維持します。途中の合成に失敗した場合は残りを再生せず、口APIはエラーを返します。ログにはチャンク数・文字数・合成時間と受付から最初の再生開始までの時間を表示します。従来の全文合成に戻すには `MOUTH_SPIKE_SENTENCE_STREAMING=0` を指定します。
 
 `IRODORI_TTS_API_MODE` は全入口共通の経路設定です。未指定時は従来どおり Rust/native (`rust` または旧名 `native`) を使い、公式 Irodori-TTS-Server には `official`（旧名 `openai-compatible`）を指定します。Rust の既定接続先は `http://127.0.0.1:9880/`、公式の既定接続先は `http://127.0.0.1:8088/` です。公式経路の既定 model / voice は `irodori-tts` / `karena` で、サーバー側に `voices/karena.wav` を置きます。公式サーバーは `IRODORI_TTS_TOKEN` と同じキーで認証し、127.0.0.1 のみにバインドしてください。公式経路の設定例は次のとおりです（token はシークレット管理から設定します）。
 
@@ -90,6 +92,7 @@ Invoke-WebRequest "http://127.0.0.1:9880/v1/irodori/synthesize" -Method Post `
 | 環境変数 | 設定先 | 既定値 | 範囲・内容 |
 | --- | --- | --- | --- |
 | `MOUTH_GUARD_TAIL_MS` | MouthSpike | `1500` | 0～60000 ミリ秒。実際の再生終了後もガードを維持する時間。 |
+| `MOUTH_SPIKE_SENTENCE_STREAMING` | MouthSpike | `1` | `1`: 文単位で先読み再生、`0`: 全文合成。 |
 | `EAR_VAD_THRESHOLD` | IntegrationConsole | `0.65` | 0～1。Silero の発話確率がこの値以上のフレームを発話として扱う。小数点は `.`。 |
 | `EAR_MIN_SPEECH_MS` | IntegrationConsole | `450` | 0～60000 ミリ秒。通常区間のVAD有声フレーム合計の最小値（パディングと無音を除く）。誤検出の抑制は主にno-speech判定と再生ガードが担います。 |
 | `EAR_MIN_WAKE_ONLY_SPEECH_MS` | IntegrationConsole | `900` | 0～60000 ミリ秒。「カレナ」だけの認識に要求する有声時間。短い残響・誤認識で起動しにくくする。 |
@@ -197,7 +200,7 @@ dotnet run --project MouthSpike -c Release -- "こんにちは、カレナ。" "
 dotnet run --project MouthSpike -c Release -- --voice-caption "元気な女の子の声。高すぎず、少し高め。" --style-caption "明るく元気に、親しみを込めて話す。" --seed 42 "こんにちは、カレナ。" "続けてもう一度話します。"
 ```
 
-`--voice-caption`、`--style-caption`、`--seed` はそれぞれ環境変数 `IRODORI_TTS_VOICE_CAPTION`、`IRODORI_TTS_STYLE_CAPTION`、`IRODORI_TTS_SEED` でも指定でき、CLI が優先されます。固定モードで参照音声を使う場合、voice caption は送信されません。seed は 0～18446744073709551615 の整数、または合成ごとに生成する `random` です。未指定の場合は決定済みの固定seedを使います。ランダム探索を行う場合は `--seed random` を付けてください。API の優先順位は上記「会話モードと声の調整」を参照してください。同じ seed でも文章やモデル、サーバー環境によって音声が完全に一致するとは限りません。発話テキストが `--` で始まる場合は、オプションの後に `--` を置いてください。
+`--voice-caption`、`--style-caption`、`--seed` はそれぞれ環境変数 `IRODORI_TTS_VOICE_CAPTION`、`IRODORI_TTS_STYLE_CAPTION`、`IRODORI_TTS_SEED` でも指定でき、CLI が優先されます。固定モードで参照音声を使う場合、voice caption は送信されません。seed は 0～18446744073709551615 の整数、または発話ごとに生成する `random` です。未指定の場合は決定済みの固定seedを使います。ランダム探索を行う場合は `--seed random` を付けてください。API の優先順位は上記「会話モードと声の調整」を参照してください。同じ seed でも文章やモデル、サーバー環境によって音声が完全に一致するとは限りません。発話テキストが `--` で始まる場合は、オプションの後に `--` を置いてください。
 
 5. 2文とも順番どおり再生されること、ログに `speech guard entered`、`speech guard extended`、`speech guard exited` が出ることを確認します。音声終了後の猶予中は `IsSpeaking` が true となり、期限後は false になります。サーバー接続失敗時はアドレス、API パス、トークン、モデル名を確認してください。
 

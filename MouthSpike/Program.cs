@@ -24,6 +24,13 @@ var referenceAudio = string.Equals(referenceAudioSetting, "none", StringComparis
     ? null
     : referenceAudioSetting ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "karena-desktop", "reference.wav");
+var sentenceStreamingSetting = Environment.GetEnvironmentVariable("MOUTH_SPIKE_SENTENCE_STREAMING");
+if (sentenceStreamingSetting is not (null or "" or "0" or "1"))
+{
+    Console.Error.WriteLine("MOUTH_SPIKE_SENTENCE_STREAMING must be 0 or 1.");
+    return 2;
+}
+var sentenceStreaming = sentenceStreamingSetting != "0";
 
 if (args is ["--serve"])
 {
@@ -64,7 +71,8 @@ if (args is ["--serve"])
         apiMode.Value, referenceAudio);
     serveTtsClient.LogConfiguration();
     await using var serveQueue = new SpeechPlaybackQueue(serveTtsClient, new NAudioWavePlayer(), serveGuard,
-        guardTail, message => Console.Error.WriteLine($"{DateTimeOffset.Now:HH:mm:ss.fff zzz} [mouth] {message}"));
+        guardTail, message => Console.Error.WriteLine($"{DateTimeOffset.Now:HH:mm:ss.fff zzz} [mouth] {message}"),
+        sentenceStreaming);
     await using var app = MouthApi.Create(serveQueue, serveGuard, apiToken);
     Console.Error.WriteLine("Mouth API listening on 127.0.0.1:9878.");
     await app.RunAsync();
@@ -99,7 +107,8 @@ var ttsClient = new IrodoriTtsClient(
     options!.VoiceCaption, options.StyleCaption, options.Seed, apiMode: apiMode.Value,
     referenceAudio: referenceAudio);
 ttsClient.LogConfiguration();
-await using var queue = new SpeechPlaybackQueue(ttsClient, new NAudioWavePlayer(), guard);
+await using var queue = new SpeechPlaybackQueue(ttsClient, new NAudioWavePlayer(), guard,
+    sentenceStreaming: sentenceStreaming);
 foreach (var text in options.Texts)
 {
     await queue.EnqueueAsync(text);

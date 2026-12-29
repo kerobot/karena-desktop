@@ -1,4 +1,5 @@
 using System.Net;
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.AspNetCore.Builder;
@@ -71,6 +72,7 @@ public sealed class MouthApiService
 
     public async Task HandleSpeakAsync(HttpContext context)
     {
+        var acceptedAt = Stopwatch.GetTimestamp();
         context.Response.Headers.CacheControl = "no-store";
         if (!IsAuthorized(context, _token))
         {
@@ -118,7 +120,8 @@ public sealed class MouthApiService
         try
         {
             var settings = new VoiceSettings(request.VoiceCaption, request.StyleCaption, request.Seed, request.RandomSeed);
-            var timings = await _queue.EnqueueWithTimingsAsync(request.Text, utteranceId: request.Id, voiceSettings: settings);
+            var timings = await _queue.EnqueueWithTimingsAsync(request.Text, utteranceId: request.Id,
+                voiceSettings: settings, acceptedAt: acceptedAt);
             if (context.RequestAborted.IsCancellationRequested)
                 return;
             await context.Response.WriteAsJsonAsync(
