@@ -9,13 +9,13 @@ Console.SetError(new StreamWriter(Console.OpenStandardError(), utf8) { AutoFlush
 var apiModeText = Environment.GetEnvironmentVariable("IRODORI_TTS_API_MODE");
 var apiMode = apiModeText?.ToLowerInvariant() switch
 {
-    null or "" or "native" => IrodoriTtsApiMode.Native,
-    "openai-compatible" => IrodoriTtsApiMode.OpenAiCompatible,
+    null or "" or "native" or "rust" => IrodoriTtsApiMode.Native,
+    "openai-compatible" or "official" => IrodoriTtsApiMode.OpenAiCompatible,
     _ => (IrodoriTtsApiMode?)null
 };
 if (apiMode is null)
 {
-    Console.Error.WriteLine("IRODORI_TTS_API_MODE must be 'native' or 'openai-compatible'.");
+    Console.Error.WriteLine("IRODORI_TTS_API_MODE must be 'rust' or 'official' (aliases: 'native' or 'openai-compatible').");
     return 2;
 }
 
@@ -42,7 +42,8 @@ if (args is ["--serve"])
     var guardTail = TimeSpan.FromMilliseconds(tailSetting is null ? 1500 : int.Parse(tailSetting));
     var apiToken = Environment.GetEnvironmentVariable("MOUTH_SPIKE_API_TOKEN");
     var ttsToken = Environment.GetEnvironmentVariable("IRODORI_TTS_TOKEN");
-    var serveModel = Environment.GetEnvironmentVariable("IRODORI_TTS_MODEL");
+    var serveModel = Environment.GetEnvironmentVariable("IRODORI_TTS_MODEL") ??
+        (apiMode == IrodoriTtsApiMode.OpenAiCompatible ? "irodori-tts" : null);
     if (string.IsNullOrWhiteSpace(apiToken) || string.IsNullOrWhiteSpace(ttsToken) ||
         (apiMode == IrodoriTtsApiMode.OpenAiCompatible && string.IsNullOrWhiteSpace(serveModel)))
     {
@@ -50,12 +51,14 @@ if (args is ["--serve"])
         return 2;
     }
 
-    var serveEndpoint = Environment.GetEnvironmentVariable("IRODORI_TTS_URL") ?? "http://127.0.0.1:9880/";
+    var serveEndpoint = Environment.GetEnvironmentVariable("IRODORI_TTS_URL") ??
+        (apiMode == IrodoriTtsApiMode.OpenAiCompatible ? "http://127.0.0.1:8088/" : "http://127.0.0.1:9880/");
     using var serveHttpClient = new HttpClient();
     using var serveGuard = new SpeechActivityGuard(message =>
         Console.Error.WriteLine($"{DateTimeOffset.Now:HH:mm:ss.fff zzz} [mouth] {message}"));
     var serveTtsClient = new IrodoriTtsClient(serveHttpClient, new Uri(serveEndpoint), ttsToken, serveModel,
-        Environment.GetEnvironmentVariable("IRODORI_TTS_VOICE") ?? "default",
+        Environment.GetEnvironmentVariable("IRODORI_TTS_VOICE") ??
+        (apiMode == IrodoriTtsApiMode.OpenAiCompatible ? "karena" : "default"),
         serveOptions!.VoiceCaption, serveOptions.StyleCaption, serveOptions.Seed,
         message => Console.Error.WriteLine($"{DateTimeOffset.Now:HH:mm:ss.fff zzz} [mouth] {message}"),
         apiMode.Value, referenceAudio);
@@ -76,7 +79,8 @@ if (!CommandLineOptions.TryParse(args, Environment.GetEnvironmentVariable, out v
 }
 
 var token = Environment.GetEnvironmentVariable("IRODORI_TTS_TOKEN");
-var model = Environment.GetEnvironmentVariable("IRODORI_TTS_MODEL");
+var model = Environment.GetEnvironmentVariable("IRODORI_TTS_MODEL") ??
+    (apiMode == IrodoriTtsApiMode.OpenAiCompatible ? "irodori-tts" : null);
 if (string.IsNullOrWhiteSpace(token) ||
     (apiMode == IrodoriTtsApiMode.OpenAiCompatible && string.IsNullOrWhiteSpace(model)))
 {
@@ -84,8 +88,10 @@ if (string.IsNullOrWhiteSpace(token) ||
     return 2;
 }
 
-var endpoint = Environment.GetEnvironmentVariable("IRODORI_TTS_URL") ?? "http://127.0.0.1:9880/";
-var voice = Environment.GetEnvironmentVariable("IRODORI_TTS_VOICE") ?? "default";
+var endpoint = Environment.GetEnvironmentVariable("IRODORI_TTS_URL") ??
+    (apiMode == IrodoriTtsApiMode.OpenAiCompatible ? "http://127.0.0.1:8088/" : "http://127.0.0.1:9880/");
+var voice = Environment.GetEnvironmentVariable("IRODORI_TTS_VOICE") ??
+    (apiMode == IrodoriTtsApiMode.OpenAiCompatible ? "karena" : "default");
 using var httpClient = new HttpClient();
 using var guard = new SpeechActivityGuard();
 var ttsClient = new IrodoriTtsClient(

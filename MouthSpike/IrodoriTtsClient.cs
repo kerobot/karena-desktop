@@ -92,12 +92,14 @@ public sealed class IrodoriTtsClient : ITextToSpeechClient
     {
         _log($"TTS configuration {JsonSerializer.Serialize(new
         {
-            apiMode = _apiMode == IrodoriTtsApiMode.Native ? "native" : "openai-compatible",
+            apiMode = ApiModeName,
+            endpoint = _speechEndpoint.AbsoluteUri,
+            voice = _voice,
             seedMode = _seed is null ? "random" : "fixed",
             seed = _seed,
-            voiceCaption = _voiceCaption,
-            styleCaption = _styleCaption,
-            referenceAudioConfigured = _referenceAudio is not null
+            voiceCaptionConfigured = _apiMode == IrodoriTtsApiMode.Native && _voiceCaption is not null,
+            styleCaptionIncluded = _styleCaption is not null,
+            referenceAudioConfigured = _apiMode == IrodoriTtsApiMode.Native && _referenceAudio is not null
         })}");
     }
 
@@ -120,14 +122,9 @@ public sealed class IrodoriTtsClient : ITextToSpeechClient
         var seed = settings?.RandomSeed == true ? null : settings?.Seed ?? _seed;
         if (seed is null)
             seed = VoiceSettings.CreateRandomSeed();
-        var referenceAudio = randomSeed ? null : _referenceAudio;
+        var referenceAudio = _apiMode == IrodoriTtsApiMode.Native && !randomSeed ? _referenceAudio : null;
         if (referenceAudio is not null)
         {
-            if (_apiMode != IrodoriTtsApiMode.Native)
-            {
-                _log("Reference audio requires the native Irodori API.");
-                throw new InvalidOperationException("Reference audio requires the native Irodori API.");
-            }
             if (!File.Exists(referenceAudio))
             {
                 _log("The configured reference audio does not exist.");
@@ -135,9 +132,13 @@ public sealed class IrodoriTtsClient : ITextToSpeechClient
             }
             voiceCaption = null;
         }
+        if (_apiMode == IrodoriTtsApiMode.OpenAiCompatible)
+            voiceCaption = null;
         _log($"synthesis voice {JsonSerializer.Serialize(new
         {
-            apiMode = _apiMode == IrodoriTtsApiMode.Native ? "native" : "openai-compatible",
+            apiMode = ApiModeName,
+            endpoint = _speechEndpoint.AbsoluteUri,
+            voice = _voice,
             seedMode = randomSeed ? "random" : "fixed",
             seed,
             voiceCaption,
@@ -183,12 +184,16 @@ public sealed class IrodoriTtsClient : ITextToSpeechClient
                 input = text,
                 voice = _voice,
                 response_format = "wav",
-                voice_caption = voiceCaption,
-                style_caption = styleCaption,
-                seed
+                irodori = new
+                {
+                    style_caption = styleCaption,
+                    seed
+                }
             },
             _ => throw new ArgumentOutOfRangeException(nameof(_apiMode))
         };
+
+    private string ApiModeName => _apiMode == IrodoriTtsApiMode.Native ? "rust" : "official";
 
     private static Uri EnsureTrailingSlash(Uri uri) =>
         uri.AbsoluteUri.EndsWith("/", StringComparison.Ordinal) ? uri : new Uri(uri.AbsoluteUri + "/", UriKind.Absolute);

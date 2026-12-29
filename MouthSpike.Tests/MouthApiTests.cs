@@ -160,7 +160,7 @@ public sealed class MouthApiTests
         Assert.Equal("環境口調", response.StyleCaption);
         Assert.Equal(0UL, response.Seed);
         using var logged = JsonDocument.Parse(Assert.Single(logs)["synthesis voice ".Length..]);
-        Assert.Equal("native", logged.RootElement.GetProperty("apiMode").GetString());
+        Assert.Equal("rust", logged.RootElement.GetProperty("apiMode").GetString());
         Assert.Equal("fixed", logged.RootElement.GetProperty("seedMode").GetString());
         Assert.Equal(0UL, logged.RootElement.GetProperty("seed").GetUInt64());
     }
@@ -216,7 +216,7 @@ public sealed class MouthApiTests
         Assert.Equal(payload.RootElement.GetProperty("seed").GetUInt64(), response!.Seed);
         Assert.NotEqual(VoiceSettings.DefaultSeed, response.Seed);
         using var logged = JsonDocument.Parse(Assert.Single(logs)["synthesis voice ".Length..]);
-        Assert.Equal("native", logged.RootElement.GetProperty("apiMode").GetString());
+        Assert.Equal("rust", logged.RootElement.GetProperty("apiMode").GetString());
         Assert.Equal("random", logged.RootElement.GetProperty("seedMode").GetString());
     }
 
