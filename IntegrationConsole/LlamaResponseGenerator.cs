@@ -597,7 +597,8 @@ public sealed class LlamaResponseGenerator : IStreamingResponseGenerator, IDispo
             var oldMessages = snapshot.Take(prefixEnd).ToList();
             var prompt = new Message("user",
                 "ここまでの会話を、事実・約束・感情や関係性の変化・進行中の話題が残るよう日本語で簡潔に要約してください。" +
-                "逐語録や細かな言い換えは避け、人物像・現在の状態・この会話の前提と矛盾する内容を追加しないでください。");
+                "逐語録や細かな言い換えは避け、人物像・現在の状態・この会話の前提と矛盾する内容を追加しないでください。" +
+                SummaryText.OutputInstruction);
             var requestMessages = new List<object> { new { role = "system", content = SystemPrompt } };
             requestMessages.AddRange(oldMessages.Select(message =>
                 (object)new { role = message.Role, content = message.Content }));
@@ -619,7 +620,7 @@ public sealed class LlamaResponseGenerator : IStreamingResponseGenerator, IDispo
             {
                 response.EnsureSuccessStatusCode();
                 using var json = await ReadChatResponseAsync(response, cancellationToken);
-                summary = ParseResponse(json.RootElement, out _, out _).Trim();
+                summary = SummaryText.Clean(ParseResponse(json.RootElement, out _, out _));
             }
             if (string.IsNullOrWhiteSpace(summary))
                 throw new InvalidDataException("The LLM returned no usable history summary.");

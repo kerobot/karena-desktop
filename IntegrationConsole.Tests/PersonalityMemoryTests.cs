@@ -109,6 +109,60 @@ public sealed class PersonalityMemoryTests
         }
     }
 
+    [Theory]
+    [InlineData("<bright>任せて！今の二人の状況をまとめるね。\n\n【事実】[soft]紅茶を飲む約束をした。", "【事実】紅茶を飲む約束をした。")]
+    [InlineData("一緒に紅茶を飲む約束をした。", "一緒に紅茶を飲む約束をした。")]
+    [InlineData("こんにちは！\r\n今日の会話を要約するね。\r\n<soft>【話題】散歩をした。", "【話題】散歩をした。")]
+    [InlineData("<感情>散歩を[笑い]楽しんだ。</感情>", "散歩を楽しんだ。")]
+    [InlineData("はい、紅茶が好きだと話した。\n次は一緒に飲む。", "はい、紅茶が好きだと話した。\n次は一緒に飲む。")]
+    [InlineData("3<5 の話をした。", "3<5 の話をした。")]
+    public async Task CleansSummaryBeforeSavingWithoutChangingOrdinaryText(string generatedSummary, string expectedSummary)
+    {
+        var directory = CreateDirectory();
+        try
+        {
+            var memory = PersonalityMemory.Load(directory);
+            string? prompt = null;
+            var response = JsonSerializer.Serialize(new { summary = generatedSummary });
+
+            await memory.SaveConversationAsync((request, _) =>
+            {
+                prompt = request;
+                return Task.FromResult(response);
+            }, CancellationToken.None);
+
+            var entry = JsonSerializer.Deserialize<PersonalityMemory.MemorySummary>(
+                File.ReadAllText(Path.Combine(directory, "summaries.jsonl")),
+                new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            Assert.Equal(expectedSummary, entry!.Text);
+            Assert.Contains(expectedSummary, memory.SystemPrompt);
+            Assert.Contains("タグ・前置き・挨拶", prompt);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task SummaryContainingOnlyPreambleAndTagsIsNotSaved()
+    {
+        var directory = CreateDirectory();
+        try
+        {
+            var memory = PersonalityMemory.Load(directory);
+            var response = JsonSerializer.Serialize(new { summary = "<bright>任せて！今の二人の状況をまとめるね。" });
+
+            await memory.SaveConversationAsync((_, _) => Task.FromResult(response), CancellationToken.None);
+
+            Assert.False(File.Exists(Path.Combine(directory, "summaries.jsonl")));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     [Fact]
     public void DisabledMemoryDoesNotCreateFilesOrAlterLegacyBehavior()
     {
