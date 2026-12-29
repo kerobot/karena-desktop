@@ -10,7 +10,7 @@
 
 1. .NET 10 SDK、Vulkan 対応ドライバー、Windows の既定マイクを用意し、`dotnet build IntegrationConsole/IntegrationConsole.csproj -c Release` と `dotnet build MouthSpike/MouthSpike.csproj -c Release` を実行します。
 2. MouthSpike、Irodori-TTS、llama-server、必要に応じて EyeSpike をそれぞれ起動します。MouthSpike の HTTP API は `dotnet run --project MouthSpike -c Release -- --serve` で起動し、`127.0.0.1:9878` のみで待ち受けます。EyeSpike は既定でカメラ OFF のため、キャプチャ前に画面で ON にします。llama-server の準備は次節を参照してください。
-3. シークレット管理から `EAR_SPIKE_API_TOKEN`、`MOUTH_SPIKE_API_TOKEN`、`IRODORI_TTS_TOKEN`、`LLAMA_API_KEY`、目を使う場合は `EYE_SPIKE_TOKEN` を環境変数に設定します。`LLAMA_API_KEY` は llama-server と統合コンソールに同じ値を設定します（`--bridge` では不要）。モデルのパスは `SILERO_VAD_MODEL` と `WHISPER_MODEL` に設定してください。`IRODORI_TTS_MODEL` は `IRODORI_TTS_API_MODE=openai-compatible` の場合のみ設定します。値をソース、コマンド履歴、ログに残さないでください。
+3. シークレット管理から `EAR_SPIKE_API_TOKEN`、`MOUTH_SPIKE_API_TOKEN`、`IRODORI_TTS_TOKEN`、`LLAMA_API_KEY`、目を使う場合は `EYE_SPIKE_TOKEN` を環境変数に設定します。`LLAMA_API_KEY` は llama-server と統合コンソールに同じ値を設定します（`--bridge` では不要）。モデルのパスは `SILERO_VAD_MODEL` と `WHISPER_MODEL` に設定してください。値をソース、コマンド履歴、ログに残さないでください。
 4. `dotnet run --project IntegrationConsole -c Release` を実行します。マイク使用中は赤い表示が出ます。`Ctrl+Shift+F9` でグローバルミュートを切り替えます。ホットキー登録に失敗した場合は、コンソールにフォーカスして `M` を押します。Ctrl+C で終了します。
 5. 目を単発取得する場合は、別コンソールで `dotnet run --project IntegrationConsole -c Release -- --capture-eye` を実行します。ログには解像度と遅延のみを出し、画像を表示・保存しません。
 
@@ -38,9 +38,20 @@ llama-server -m <モデルパス> -dev Vulkan0 -ngl 99 -c 8192 --parallel 1 -ctk
 
 既定は**固定モード**です。下記の手順で作った参照音声、seed `371262051296519782`、style-caption「明るく元気に、親しみを込めて話す。好きな人と話すときは少し甘く、照れたような柔らかさが混じる。」を使います。参照音声の生成時とランダム探索時は voice-caption「アニメっぽい元気で明るい女の子の声。少し高めだが高すぎない。」を使います。これは `MouthSpike --serve` を含む既定条件です。
 
-CLIと口APIサーバーは同じ `IrodoriTtsClient`、ネイティブエンドポイント、payloadを使用し、統合コンソールは口APIを通じて同じ合成経路に到達します。各入口での優先順位は **CLI オプションまたは `/speak` リクエスト > MouthSpike 環境変数 > 固定既定値**です。環境変数は `IRODORI_TTS_VOICE_CAPTION`、`IRODORI_TTS_STYLE_CAPTION`、`IRODORI_TTS_SEED` を MouthSpike プロセスに設定します。seedを整数で指定すると固定され、`random` は合成ごとにランダムseedを生成します。API は `voiceCaption`、`styleCaption`、整数の `seed` または `randomSeed: true` を受け付けます。`randomSeed: true` と `seed` の同時指定はエラーです。`IRODORI_TTS_API_MODE` は全入口共通の経路設定で、未指定または `native` はネイティブAPI、`openai-compatible` は旧APIを選びます。起動時の `TTS configuration` と各合成の `synthesis voice` ログにAPIモード、`fixed` / `random` モード、caption、seedをUnicodeエスケープしたJSONで表示します。
+CLIと口APIサーバーは同じ `IrodoriTtsClient` を使用し、統合コンソールは口APIを通じて同じ合成経路に到達します。各入口での優先順位は **CLI オプションまたは `/speak` リクエスト > MouthSpike 環境変数 > 固定既定値**です。環境変数は `IRODORI_TTS_VOICE_CAPTION`、`IRODORI_TTS_STYLE_CAPTION`、`IRODORI_TTS_SEED` を MouthSpike プロセスに設定します。seedを整数で指定すると固定され、`random` は合成ごとにランダムseedを生成します。API は `voiceCaption`、`styleCaption`、整数の `seed` または `randomSeed: true` を受け付けます。`randomSeed: true` と `seed` の同時指定はエラーです。
 
-統合コンソールは既定で `fixed` モードとなり、承認済みのvoice/style captionとseedをリクエストへ明示して送ります。MouthSpike は固定時、voice caption を参照音声に置き換えます。声探しを行う場合は `--voice-mode random` または `INTEGRATION_VOICE_MODE=random` を指定します。コマンドライン指定は環境変数より優先されます。ランダムモードでは参照音声を使わずcaptionを維持し、mouth APIが各発話のseedを生成して応答します。起動時に現在のモードを表示し、stderrにはUnicodeエスケープした実際の `/speak` JSONボディ（tokenを含まない）を診断用に出力します。応答後の `[mouth]` 行にはモードと実際に使用されたseed・captionが表示されます。
+`IRODORI_TTS_API_MODE` は全入口共通の経路設定です。未指定時は従来どおり Rust/native (`rust` または旧名 `native`) を使い、公式 Irodori-TTS-Server には `official`（旧名 `openai-compatible`）を指定します。Rust の既定接続先は `http://127.0.0.1:9880/`、公式の既定接続先は `http://127.0.0.1:8088/` です。公式経路の既定 model / voice は `irodori-tts` / `karena` で、サーバー側に `voices/karena.wav` を置きます。公式サーバーは `IRODORI_TTS_TOKEN` と同じキーで認証し、127.0.0.1 のみにバインドしてください。公式経路の設定例は次のとおりです（token はシークレット管理から設定します）。
+
+```powershell
+$env:IRODORI_TTS_API_MODE = "official"
+$env:IRODORI_TTS_URL = "http://127.0.0.1:8088/"
+$env:IRODORI_TTS_MODEL = "irodori-tts"
+$env:IRODORI_TTS_VOICE = "karena"
+```
+
+公式経路は `POST /v1/audio/speech` に `model`、`input`、`voice`、`response_format` と、`irodori` 内の `style_caption` / `seed` を送信します。参照音声はサーバーの `voice` で選択するため、ローカル参照音声や voice-caption は送られません。固定モードでは既定の style-caption と seed `371262051296519782` を使い、ランダムモードでも従来どおり seed を発話ごとに変更します。Rust 経路は引き続き `POST /v1/irodori/synthesize` と従来の参照音声・caption の扱いを使います。起動時の `TTS configuration` と各合成の `synthesis voice` ログには経路、実際の endpoint、voice、caption の送信有無と送信値、seed を表示します（token は出力しません）。
+
+統合コンソールは既定で `fixed` モードとなり、承認済みのvoice/style captionとseedをリクエストへ明示して送ります。Rust 経路では MouthSpike が固定時に voice caption を参照音声に置き換えます。公式経路では `voice=karena` がサーバー側参照音声を選択し、voice-caption は送信しません。声探しを行う場合は `--voice-mode random` または `INTEGRATION_VOICE_MODE=random` を指定します。コマンドライン指定は環境変数より優先されます。ランダムモードでは Rust 経路は参照音声を使わずcaptionを維持し、mouth APIが各発話のseedを生成して応答します。公式経路もseedを発話ごとに変更します。起動時に現在のモードを表示し、stderrにはUnicodeエスケープした実際の `/speak` JSONボディ（tokenを含まない）を診断用に出力します。応答後の `[mouth]` 行にはモードと実際に使用されたseed・captionが表示されます。
 
 ### 参照音声の生成と配置
 
@@ -63,8 +74,8 @@ Invoke-WebRequest "http://127.0.0.1:9880/v1/irodori/synthesize" -Method Post `
     -Body ([Text.Encoding]::UTF8.GetBytes($body)) -OutFile (Join-Path $dir "reference.wav")
 ```
 
-3. MouthSpike と Irodori を同じPC・同じファイルシステム上で起動します。別の場所を使う場合は MouthSpike の `IRODORI_TTS_REFERENCE_AUDIO` に両プロセスが読めるローカルの**絶対パス**を設定します。ファイルがない場合、固定モードはエラー（口APIは503）となり、無言で別の声には切り替わりません。`IRODORI_TTS_REFERENCE_AUDIO=none` は明示的に参照音声を無効化し、従来の caption に戻します。旧 `openai-compatible` モードでは `none` を設定してください。
-4. 統合コンソールの既定 `fixed` で「カレナ、こんにちは」「今日はいい天気だね」「また明日ね」など異なる文章を発話し、応答を聞き比べます。口ログの `synthesis voice` で `referenceAudio: true`、固定seed、style caption を確認し、カレナらしい声色が維持されるか記録します。次に `--voice-mode random` で起動し、`referenceAudio: false` とランダムseedを確認します。実際の声色の安定性は実機での聴取が必要です。
+3. Rust 経路で MouthSpike と Irodori を同じPC・同じファイルシステム上で起動します。別の場所を使う場合は MouthSpike の `IRODORI_TTS_REFERENCE_AUDIO` に両プロセスが読めるローカルの**絶対パス**を設定します。ファイルがない場合、固定モードはエラー（口APIは503）となり、無言で別の声には切り替わりません。`IRODORI_TTS_REFERENCE_AUDIO=none` は Rust 経路で参照音声を明示的に無効化し、caption に戻します。公式経路ではこのローカル参照音声設定を使わず、サーバー側の `voices/karena.wav` を `IRODORI_TTS_VOICE=karena` で選択します。
+4. 統合コンソールの既定 `fixed` で「カレナ、こんにちは」「今日はいい天気だね」「また明日ね」など異なる文章を発話し、応答を聞き比べます。Rust 経路の口ログでは `referenceAudio: true`、固定seed、style captionを、公式経路では `apiMode: official`、endpoint、voice、固定seed、style captionを確認します。次に `--voice-mode random` で起動し、Rust 経路では `referenceAudio: false`、両経路でランダムseedになることを確認します。実際の声色の安定性は実機での聴取が必要です。
 
 採用理由: 対象の [Irodori-Rust の native API 実装](https://github.com/HELPMEEADICE/Irodori-Rust/blob/9370067e990805fe9af3a9067979022bc5b71a3f/src/server.rs) は `reference_audio` にサーバー側ローカルパスを受け付け、参照音声と `voice_caption` の併用を拒否します。そのため native API に参照パスと style caption を送り、voice caption は省略します（口API応答の `voiceCaption` は空文字）。グローバルな参照音声切替ではなく発話ごとの指定を使うため、固定とランダムを安全に切り替えられます。
 
@@ -133,9 +144,9 @@ dotnet run --project EarSpike C:\temp\test1.wav C:\temp\silero_vad.onnx C:\temp\
 
 ## Phase 0: 口スパイク
 
-`MouthSpike` は外部の Irodori-TTS サーバーにネイティブ `/v1/irodori/synthesize` リクエストを送り、WAV 応答を NAudio で再生する CLI です。`IRODORI_TTS_API_MODE=openai-compatible` で OpenAI 互換 `/v1/audio/speech` も選べます。テキストは FIFO キューで処理され、1つの発話が再生されるまで次の合成・再生を開始しません。発話中ガードの期限は音声の長さと猶予時間を加算し、開始・延長・終了をログに出します。合成クライアントと再生器はインターフェースで差し替えられるため、テストはサーバーや音声デバイスなしで実行できます。
+`MouthSpike` は Irodori-TTS サーバーから WAV 応答を取得して NAudio で再生する CLI です。既定の Rust 経路は `/v1/irodori/synthesize`、`IRODORI_TTS_API_MODE=official` は公式 OpenAI 互換 `/v1/audio/speech` を使用します。テキストは FIFO キューで処理され、1つの発話が再生されるまで次の合成・再生を開始しません。発話中ガードの期限は音声の長さと猶予時間を加算し、開始・延長・終了をログに出します。合成クライアントと再生器はインターフェースで差し替えられるため、テストはサーバーや音声デバイスなしで実行できます。
 
-既定では[Irodori-Rust `9370067`](https://github.com/HELPMEEADICE/Irodori-Rust/tree/9370067e990805fe9af3a9067979022bc5b71a3f) のネイティブ `POST /v1/irodori/synthesize` を使います。同サーバーの[`src/server.rs`](https://github.com/HELPMEEADICE/Irodori-Rust/blob/9370067e990805fe9af3a9067979022bc5b71a3f/src/server.rs) はネイティブルートの `text` をそのまま合成リクエストにし、[`src/engine.rs`](https://github.com/HELPMEEADICE/Irodori-Rust/blob/9370067e990805fe9af3a9067979022bc5b71a3f/src/engine.rs) は `seed` を初期ノイズとサンプリングへ、captionをVoice/Style条件へ渡します。実機でOpenAI互換API経由ではseed固定表示にもかかわらず声色が変わったため、互換層による変換・無視の可能性を避けるネイティブルートを既定にしました。以前の `/v1/audio/speech` 経路が必要なサーバーでは `IRODORI_TTS_API_MODE=openai-compatible` を指定できます。ログには `apiMode` とseedの `seedMode`（`fixed` / `random`）を表示します。
+既定では[Irodori-Rust `9370067`](https://github.com/HELPMEEADICE/Irodori-Rust/tree/9370067e990805fe9af3a9067979022bc5b71a3f) のネイティブ `POST /v1/irodori/synthesize` を使います。同サーバーの[`src/server.rs`](https://github.com/HELPMEEADICE/Irodori-Rust/blob/9370067e990805fe9af3a9067979022bc5b71a3f/src/server.rs) はネイティブルートの `text` をそのまま合成リクエストにし、[`src/engine.rs`](https://github.com/HELPMEEADICE/Irodori-Rust/blob/9370067e990805fe9af3a9067979022bc5b71a3f/src/engine.rs) は `seed` を初期ノイズとサンプリングへ、captionをVoice/Style条件へ渡します。公式 Irodori-TTS-Server を使う場合は `IRODORI_TTS_API_MODE=official` を指定します。ログには `apiMode`（`rust` / `official`）、実際の endpoint、voice、seedの `seedMode`（`fixed` / `random`）、captionの送信有無と値を表示します。
 
 同じ入力・seed・captionをCLIと口APIで指定した場合、`dotnet test MouthSpike.Tests -c Release` の `Speak_DefaultSettingsUseSameNativePayloadAsDirectClient` が両入口の送信先と完全なリクエストpayloadが一致することを確認します。実際のサーバーで生成音声が安定するかは、同じ本番サーバー/GPUへ同一JSONを2回送信して、返却WAVをハッシュ比較します（PowerShell、トークンは環境変数から読み込み、WAVは一時フォルダーへ保存します）。これはCLIと口APIが共通で使用するネイティブ合成APIを直接検証します。
 
@@ -174,7 +185,7 @@ dotnet test MouthSpike.Tests -c Release
 
 ```powershell
 $env:IRODORI_TTS_TOKEN = "<locally configured token>"
-$env:IRODORI_TTS_MODEL = "<model name accepted by the server>" # Only for openai-compatible mode
+$env:IRODORI_TTS_MODEL = "<model name accepted by the server>" # Only for official mode; defaults to irodori-tts
 $env:IRODORI_TTS_URL = "http://127.0.0.1:9880/"
 $env:IRODORI_TTS_VOICE = "default"
 dotnet run --project MouthSpike -c Release -- "こんにちは、カレナ。" "続けてもう一度話します。"
