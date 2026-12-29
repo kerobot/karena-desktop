@@ -119,6 +119,77 @@ public sealed class LlamaResponseGeneratorTests
         Assert.Empty(logs);
     }
 
+    [Fact]
+    public async Task StreamsOnlyDeltaContentAndSendsCompletedSentences()
+    {
+        var handler = new FakeServer();
+        handler.StreamResponses.Enqueue(
+            "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"ignore this\"}}]}\n\n" +
+            "data: {\"choices\":[{\"delta\":{\"content\":\"短い。これは二十文字を十分に超えるので確定する。\"}}]}\n\n" +
+            "data: {\"choices\":[{\"delta\":{\"content\":\"最後は残りとして送る\"}}]}\n\n" +
+            "data: [DONE]\n\n");
+        using var generator = new LlamaResponseGenerator("llm-test", client: new HttpClient(handler));
+        var sentences = new List<string>();
+
+        var result = await generator.GenerateStreamingAsync(Incoming("hello"),
+            (sentence, _) =>
+            {
+                sentences.Add(sentence);
+                return Task.CompletedTask;
+            }, CancellationToken.None);
+
+        Assert.Equal("短い。これは二十文字を十分に超えるので確定する。最後は残りとして送る", result.Response.Text);
+        Assert.Equal(new[] { "短い。これは二十文字を十分に超えるので確定する。", "最後は残りとして送る" }, sentences);
+        Assert.True(result.FirstTokenMilliseconds >= 0);
+        Assert.True(result.FirstSentenceMilliseconds >= result.FirstTokenMilliseconds);
+        Assert.True(result.GenerationMilliseconds >= result.FirstSentenceMilliseconds);
+        var chat = handler.Requests.Single(r => r.Path == "/v1/chat/completions");
+        using var json = JsonDocument.Parse(chat.Body);
+        Assert.True(json.RootElement.GetProperty("stream").GetBoolean());
+        Assert.Equal(string.Concat("Bearer ", "llm-test"), chat.Authorization);
+        Assert.DoesNotContain("ignore this", result.Response.Text);
+    }
+
+    [Fact]
+    public async Task StreamingFailurePreservesPartialHistoryAndDoesNotSendLaterSentences()
+    {
+        var handler = new FakeServer();
+        handler.StreamResponses.Enqueue(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"最初の文章は十分な長さがあるのでここで確定します。\"}}]}\n\n" +
+            "data: {not-json}\n\n");
+        using var generator = new LlamaResponseGenerator("llm-test", client: new HttpClient(handler));
+        var sentences = new List<string>();
+
+        var exception = await Assert.ThrowsAsync<StreamingGenerationException>(() =>
+            generator.GenerateStreamingAsync(Incoming("hello"), (sentence, _) =>
+            {
+                sentences.Add(sentence);
+                return Task.CompletedTask;
+            }, CancellationToken.None));
+
+        Assert.Equal("最初の文章は十分な長さがあるのでここで確定します。", exception.PartialText);
+        Assert.Equal(new[] { exception.PartialText }, sentences);
+        handler.DefaultChatResponse = """{"choices":[{"message":{"content":"次の返事"}}]}""";
+        await generator.GenerateAsync(Incoming("next"), CancellationToken.None);
+        using var request = JsonDocument.Parse(handler.Requests.Last(r => r.Path == "/v1/chat/completions").Body);
+        Assert.Equal(exception.PartialText, request.RootElement.GetProperty("messages")[2].GetProperty("content").GetString());
+    }
+
+    [Fact]
+    public async Task DisabledStreamingUsesLegacyNonStreamingGeneration()
+    {
+        var handler = new FakeServer();
+        using var generator = new LlamaResponseGenerator("llm-test", client: new HttpClient(handler),
+            streamingEnabled: false);
+
+        var result = await generator.GenerateAsync(Incoming("hello"), CancellationToken.None);
+
+        Assert.False(generator.StreamingEnabled);
+        Assert.Equal("元気だよ！", result.Text);
+        using var request = JsonDocument.Parse(handler.Requests.Single(r => r.Path == "/v1/chat/completions").Body);
+        Assert.False(request.RootElement.GetProperty("stream").GetBoolean());
+    }
+
     [Theory]
     [InlineData("null")]
     [InlineData("\"\"")]
@@ -204,6 +275,7 @@ public sealed class LlamaResponseGeneratorTests
         public int MaxMessages { get; set; } = int.MaxValue;
         public int? TokenCount { get; set; }
         public Queue<string> ChatResponses { get; } = new();
+        public Queue<string> StreamResponses { get; } = new();
         public string DefaultChatResponse { get; set; } = """{"choices":[{"message":{"content":"元気だよ！"}}]}""";
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -224,9 +296,17 @@ public sealed class LlamaResponseGeneratorTests
                 return Json(JsonSerializer.Serialize(new { input_tokens = TokenCount ?? (count > MaxMessages ? 8192 : 20) }));
             }
             if (path == "/v1/chat/completions")
-                return FailChat || (FailChatAfter.HasValue && Requests.Count(r => r.Path == path) > FailChatAfter) ?
-                    new HttpResponseMessage(HttpStatusCode.InternalServerError) :
-                    Json(ChatResponses.Count > 0 ? ChatResponses.Dequeue() : DefaultChatResponse);
+            {
+                if (FailChat || (FailChatAfter.HasValue && Requests.Count(r => r.Path == path) > FailChatAfter))
+                    return new HttpResponseMessage(HttpStatusCode.InternalServerError);
+                using var requestJson = JsonDocument.Parse(body);
+                if (requestJson.RootElement.GetProperty("stream").GetBoolean())
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent(StreamResponses.Dequeue(), Encoding.UTF8, "text/event-stream")
+                    };
+                return Json(ChatResponses.Count > 0 ? ChatResponses.Dequeue() : DefaultChatResponse);
+            }
             throw new InvalidOperationException(path);
         }
 

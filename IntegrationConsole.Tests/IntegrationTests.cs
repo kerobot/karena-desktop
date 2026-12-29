@@ -36,6 +36,19 @@ public sealed class IntegrationTests
         Assert.Equal("maximum duration", segmenter.LastEndReason);
     }
 
+    [Fact]
+    public void StreamingSentenceBuffer_CombinesShortSentencesAndFlushesFinalRemainder()
+    {
+        var buffer = new StreamingSentenceBuffer();
+
+        Assert.Empty(buffer.Append("短い。"));
+        Assert.Equal(new[] { "短い。これは二十文字を十分に超えるので確定する。" },
+            buffer.Append("これは二十文字を十分に超えるので確定する。"));
+        Assert.Empty(buffer.Append("最後は区切りがなくても送る"));
+        Assert.Equal("最後は区切りがなくても送る", buffer.Complete());
+        Assert.Null(buffer.Complete());
+    }
+
     [Theory]
     [InlineData("カレナ、こんにちは", true)]
     [InlineData("かな、こんにちは", false)]

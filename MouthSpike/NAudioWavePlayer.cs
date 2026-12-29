@@ -7,6 +7,13 @@ public interface IAudioPlayer
     TimeSpan GetDuration(ReadOnlyMemory<byte> wavAudio);
 
     Task PlayAsync(ReadOnlyMemory<byte> wavAudio, CancellationToken cancellationToken = default);
+
+    Task PlayAsync(ReadOnlyMemory<byte> wavAudio, Action<DateTimeOffset> onStarted,
+        CancellationToken cancellationToken = default)
+    {
+        onStarted(DateTimeOffset.UtcNow);
+        return PlayAsync(wavAudio, cancellationToken);
+    }
 }
 
 public sealed class NAudioWavePlayer : IAudioPlayer
@@ -18,7 +25,11 @@ public sealed class NAudioWavePlayer : IAudioPlayer
         return reader.TotalTime;
     }
 
-    public async Task PlayAsync(ReadOnlyMemory<byte> wavAudio, CancellationToken cancellationToken = default)
+    public Task PlayAsync(ReadOnlyMemory<byte> wavAudio, CancellationToken cancellationToken = default) =>
+        PlayAsync(wavAudio, _ => { }, cancellationToken);
+
+    public async Task PlayAsync(ReadOnlyMemory<byte> wavAudio, Action<DateTimeOffset> onStarted,
+        CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -29,6 +40,7 @@ public sealed class NAudioWavePlayer : IAudioPlayer
         output.PlaybackStopped += (_, eventArgs) => completion.TrySetResult(eventArgs.Exception);
         output.Init(reader);
         output.Play();
+        onStarted(DateTimeOffset.UtcNow);
 
         using var registration = cancellationToken.Register(output.Stop);
         var error = await completion.Task.ConfigureAwait(false);

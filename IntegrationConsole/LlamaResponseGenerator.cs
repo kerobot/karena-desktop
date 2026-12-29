@@ -1,13 +1,14 @@
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Diagnostics;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Bridge;
 
 namespace IntegrationConsole;
 
-public sealed class LlamaResponseGenerator : IResponseGenerator, IDisposable
+public sealed class LlamaResponseGenerator : IStreamingResponseGenerator, IDisposable
 {
     private const int ContextSize = 8192;
     private const int MaxResponseTokens = 256;
@@ -19,16 +20,19 @@ public sealed class LlamaResponseGenerator : IResponseGenerator, IDisposable
     private readonly string _token;
     private readonly string? _eyeToken;
     private readonly Action<string> _log;
+    public bool StreamingEnabled { get; }
     private readonly List<Message> _history = [];
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly Uri _baseAddress = new("http://127.0.0.1:8080/");
 
-    public LlamaResponseGenerator(string token, string? eyeToken = null, HttpClient? client = null, Action<string>? log = null)
+    public LlamaResponseGenerator(string token, string? eyeToken = null, HttpClient? client = null,
+        Action<string>? log = null, bool streamingEnabled = true)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(token);
         _token = token;
         _eyeToken = eyeToken;
         _log = log ?? (message => ConsoleLog.Write("response", message, ConsoleColor.Yellow));
+        StreamingEnabled = streamingEnabled;
         _client = client ?? new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false })
         {
             Timeout = TimeSpan.FromMinutes(3)
@@ -143,6 +147,199 @@ public sealed class LlamaResponseGenerator : IResponseGenerator, IDisposable
         finally
         {
             _gate.Release();
+        }
+    }
+
+    public async Task<StreamingGenerationResult> GenerateStreamingAsync(
+        Utterance incoming, Func<string, CancellationToken, Task> onSentence, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(onSentence);
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            var user = new Message("user", incoming.Text);
+            var image = LookRequest.IsMatch(incoming.Text) ? await CaptureAsync(cancellationToken) : null;
+            var retained = new List<Message>(_history);
+            var requestMessages = await PrepareMessagesAsync(incoming, user, image, retained, cancellationToken);
+            var timer = Stopwatch.StartNew();
+            for (var attempt = 0; attempt < 2; attempt++)
+            {
+                var generated = new StringBuilder();
+                var sentenceBuffer = new StreamingSentenceBuffer();
+                double? firstTokenMilliseconds = null;
+                double? firstSentenceMilliseconds = null;
+                try
+                {
+                    using var request = CreateRequest("v1/chat/completions", new
+                    {
+                        model = "local-model",
+                        messages = requestMessages,
+                        temperature = 0.7,
+                        top_p = 0.9,
+                        repeat_penalty = 1.05,
+                        max_tokens = MaxResponseTokens,
+                        stream = true,
+                        reasoning_effort = "none",
+                        chat_template_kwargs = new { enable_thinking = false }
+                    });
+                    using var response = await _client.SendAsync(request,
+                        HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+                    response.EnsureSuccessStatusCode();
+                    await ReadStreamingResponseAsync(response, async content =>
+                    {
+                        if (content.Length == 0)
+                            return;
+                        firstTokenMilliseconds ??= timer.Elapsed.TotalMilliseconds;
+                        generated.Append(content);
+                        foreach (var sentence in sentenceBuffer.Append(content))
+                        {
+                            firstSentenceMilliseconds ??= timer.Elapsed.TotalMilliseconds;
+                            await onSentence(sentence, cancellationToken);
+                        }
+                    }, cancellationToken);
+
+                    var remainder = sentenceBuffer.Complete();
+                    if (remainder is not null)
+                    {
+                        firstSentenceMilliseconds ??= timer.Elapsed.TotalMilliseconds;
+                        await onSentence(remainder, cancellationToken);
+                    }
+                    if (string.IsNullOrWhiteSpace(generated.ToString()))
+                        throw new InvalidDataException("The LLM returned no usable response content.");
+
+                    var responseUtterance = CreateResponse(incoming, generated.ToString());
+                    SaveHistory(retained, user, responseUtterance.Text);
+                    timer.Stop();
+                    return new StreamingGenerationResult(responseUtterance,
+                        firstTokenMilliseconds ?? timer.Elapsed.TotalMilliseconds,
+                        firstSentenceMilliseconds ?? timer.Elapsed.TotalMilliseconds,
+                        timer.Elapsed.TotalMilliseconds);
+                }
+                catch (Exception exception) when (generated.Length > 0)
+                {
+                    SaveHistory(retained, user, generated.ToString());
+                    if (exception is OperationCanceledException && cancellationToken.IsCancellationRequested)
+                        throw;
+                    throw new StreamingGenerationException(
+                        "Streaming response failed after partial output.", generated.ToString(), exception);
+                }
+                catch (InvalidDataException exception)
+                {
+                    LogInvalidData(exception, "The LLM returned no usable response content.",
+                        "streaming response has no usable content");
+                    if (attempt == 0)
+                        continue;
+                }
+            }
+
+            var fallback = CreateResponse(incoming, FallbackResponse);
+            await onSentence(FallbackResponse, cancellationToken);
+            timer.Stop();
+            return new StreamingGenerationResult(fallback, timer.Elapsed.TotalMilliseconds,
+                timer.Elapsed.TotalMilliseconds, timer.Elapsed.TotalMilliseconds);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private async Task<object[]> PrepareMessagesAsync(Utterance incoming, Message user, byte[]? image,
+        List<Message> retained, CancellationToken cancellationToken)
+    {
+        while (true)
+        {
+            List<Message> messages = [new Message("system", Persona), .. retained, user];
+            object[] requestMessages = messages.Select(m => (object)new { role = m.Role, content = (object)m.Content }).ToArray();
+            if (image is not null)
+                requestMessages[^1] = new
+                {
+                    role = "user",
+                    content = new object[]
+                    {
+                        new { type = "text", text = incoming.Text },
+                        new { type = "image_url", image_url = new { url = "data:image/jpeg;base64," + Convert.ToBase64String(image) } }
+                    }
+                };
+            var tokens = await CountTokensAsync(requestMessages, cancellationToken);
+            if (tokens < 0)
+                throw new InvalidDataException("The LLM returned an invalid token count.");
+            if (tokens <= ContextSize - MaxResponseTokens - TokenMargin)
+                return requestMessages;
+            if (retained.Count == 0)
+                throw new InvalidDataException("The utterance exceeds the context budget.");
+            retained.RemoveRange(0, 2);
+        }
+    }
+
+    private void SaveHistory(List<Message> retained, Message user, string text)
+    {
+        _history.Clear();
+        _history.AddRange(retained);
+        _history.Add(user);
+        _history.Add(new Message("assistant", text));
+    }
+
+    private static Utterance CreateResponse(Utterance incoming, string text) => new()
+    {
+        Id = incoming.Id,
+        Timestamp = DateTimeOffset.UtcNow,
+        Direction = "mouth",
+        Text = text
+    };
+
+    private static async Task ReadStreamingResponseAsync(HttpResponseMessage response,
+        Func<string, Task> onContent, CancellationToken cancellationToken)
+    {
+        using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(cancellationToken),
+            Encoding.UTF8, detectEncodingFromByteOrderMarks: false);
+        var data = new StringBuilder();
+        while (await reader.ReadLineAsync(cancellationToken) is { } line)
+        {
+            if (line.Length == 0)
+            {
+                await DispatchEventAsync();
+                continue;
+            }
+            if (line.StartsWith("data:", StringComparison.Ordinal))
+            {
+                if (data.Length > 0)
+                    data.Append('\n');
+                var value = line.AsSpan(5);
+                if (!value.IsEmpty && value[0] == ' ')
+                    value = value[1..];
+                data.Append(value);
+            }
+        }
+        await DispatchEventAsync();
+
+        async Task DispatchEventAsync()
+        {
+            if (data.Length == 0)
+                return;
+            var payload = data.ToString();
+            data.Clear();
+            if (payload == "[DONE]")
+                return;
+            JsonDocument json;
+            try
+            {
+                json = JsonDocument.Parse(payload);
+            }
+            catch (JsonException)
+            {
+                throw new InvalidDataException("The LLM returned invalid streaming JSON.");
+            }
+            using (json)
+            {
+                var choices = Property(json.RootElement, "choices");
+                if (choices.ValueKind != JsonValueKind.Array || choices.GetArrayLength() == 0)
+                    return;
+                var delta = Property(choices[0], "delta");
+                var content = Property(delta, "content");
+                if (content.ValueKind == JsonValueKind.String)
+                    await onContent(content.GetString() ?? "");
+            }
         }
     }
 

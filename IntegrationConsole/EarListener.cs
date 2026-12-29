@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Threading.Channels;
 using Bridge;
 using MouthSpike;
 using NAudio.Wave;
@@ -314,6 +315,13 @@ internal sealed class EarListener(
         if (!_conversation.ShouldRespond(awake))
             return;
 
+        if (responseGenerator is IStreamingResponseGenerator { StreamingEnabled: true } streamingGenerator)
+        {
+            await ProcessStreamingResponseAsync(utterance, segmentFinishedAt, recognitionTimer.Elapsed.TotalMilliseconds,
+                mouth, streamingGenerator, cancellationToken);
+            return;
+        }
+
         var responseTimer = Stopwatch.StartNew();
         Utterance response;
         try
@@ -371,6 +379,118 @@ internal sealed class EarListener(
         ConsoleLog.Write("total",
             $"speech end to playback start ~{Math.Max(0, speechEndToPlayback):F0} ms " +
             $"(recognition {recognitionTimer.Elapsed.TotalMilliseconds:F0} + response {responseTimer.Elapsed.TotalMilliseconds:F0} + synthesis {playback.SynthesisMs:F0})",
+            ConsoleColor.White);
+    }
+
+    private async Task ProcessStreamingResponseAsync(Utterance utterance, long segmentFinishedAt,
+        double recognitionMilliseconds, MouthClient mouth, IStreamingResponseGenerator generator,
+        CancellationToken cancellationToken)
+    {
+        var responseTimer = Stopwatch.StartNew();
+        var sentences = Channel.CreateUnbounded<string>(new UnboundedChannelOptions { SingleReader = true });
+        using var monitorCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var monitor = MonitorPlaybackGuardAsync(mouth, monitorCancellation.Token);
+        var speechEndedAt = DateTimeOffset.UtcNow - Stopwatch.GetElapsedTime(segmentFinishedAt);
+        var playbackTask = mouth.SpeakStreamingAsync(utterance.Id,
+            sentences.Reader.ReadAllAsync(cancellationToken), cancellationToken);
+        StreamingGenerationResult generated;
+        try
+        {
+            generated = await generator.GenerateStreamingAsync(utterance, async (sentence, token) =>
+            {
+                if (playbackTask.IsCompleted && !playbackTask.IsCompletedSuccessfully)
+                    await playbackTask;
+                await sentences.Writer.WriteAsync(sentence, token);
+            }, cancellationToken);
+        }
+        catch (Exception exception)
+        {
+            sentences.Writer.TryComplete();
+            if (exception is OperationCanceledException && cancellationToken.IsCancellationRequested)
+            {
+                monitorCancellation.Cancel();
+                await monitor;
+                try { await playbackTask; }
+                catch { }
+                throw;
+            }
+            try
+            {
+                await playbackTask;
+            }
+            catch (Exception playbackException) when (playbackException is not OperationCanceledException ||
+                !cancellationToken.IsCancellationRequested)
+            {
+                ConsoleLog.Write("mouth", $"Speech request failed ({playbackException.GetType().Name}); listening continues.",
+                    ConsoleColor.Yellow);
+            }
+            finally
+            {
+                monitorCancellation.Cancel();
+                await monitor;
+            }
+
+            if (exception is StreamingGenerationException { PartialText.Length: > 0 } partial)
+            {
+                var partialResponse = new Utterance
+                {
+                    Id = utterance.Id,
+                    Timestamp = DateTimeOffset.UtcNow,
+                    Direction = "mouth",
+                    Text = partial.PartialText
+                };
+                ConsoleLog.Event(partialResponse);
+                ConsoleLog.Write("response",
+                    $"streaming response partially generated ({partial.PartialText.Length} characters); generation {responseTimer.Elapsed.TotalMilliseconds:F0} ms",
+                    ConsoleColor.Yellow);
+            }
+            ConsoleLog.Write("response", $"Streaming response failed ({exception.GetType().Name}).",
+                ConsoleColor.Yellow);
+            return;
+        }
+
+        sentences.Writer.TryComplete();
+        SpeakResponse playback;
+        try
+        {
+            playback = await playbackTask;
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException ||
+            !cancellationToken.IsCancellationRequested)
+        {
+            ConsoleLog.Write("mouth", $"Speech request failed ({exception.GetType().Name}); listening continues.",
+                ConsoleColor.Yellow);
+            return;
+        }
+        finally
+        {
+            monitorCancellation.Cancel();
+            await monitor;
+        }
+        responseTimer.Stop();
+        var firstVoiceMilliseconds = Math.Max(0, (playback.FirstPlaybackStartedAt!.Value - speechEndedAt).TotalMilliseconds);
+        ConsoleLog.Event(generated.Response);
+        ConsoleLog.Write("response",
+            $"response id {generated.Response.Id}; generation {generated.GenerationMilliseconds:F0} ms; " +
+            $"first token {generated.FirstTokenMilliseconds:F0} ms; first sentence {generated.FirstSentenceMilliseconds:F0} ms; " +
+            $"first voice {firstVoiceMilliseconds:F0} ms",
+            ConsoleColor.Blue);
+        _conversation.ResponseCompleted();
+
+        var voice = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            mode = mouth.VoiceMode.ToString().ToLowerInvariant(),
+            seed = playback.Seed,
+            voiceCaption = playback.VoiceCaption,
+            styleCaption = playback.StyleCaption
+        });
+        ConsoleLog.Write("mouth",
+            $"synthesis {playback.SynthesisMs:F0} ms; playback {playback.PlaybackMs:F0} ms; voice {voice}; guard active; id {generated.Response.Id}",
+            ConsoleColor.Magenta);
+        ConsoleLog.Write("total",
+            $"speech end to playback start {firstVoiceMilliseconds:F0} ms " +
+            $"(recognition {recognitionMilliseconds:F0}; first sentence {generated.FirstSentenceMilliseconds:F0}; " +
+            $"first token {generated.FirstTokenMilliseconds:F0}; generation {generated.GenerationMilliseconds:F0})",
             ConsoleColor.White);
     }
 

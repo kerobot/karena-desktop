@@ -103,7 +103,11 @@ catch (Exception exception)
 
 if (!bridgeMode)
 {
-    using var generator = new LlamaResponseGenerator(llmToken!, Environment.GetEnvironmentVariable("EYE_SPIKE_TOKEN"));
+    var streamingSetting = Environment.GetEnvironmentVariable("INTEGRATION_BRAIN_STREAMING");
+    var streamingEnabled = !string.Equals(streamingSetting, "0", StringComparison.OrdinalIgnoreCase) &&
+        !string.Equals(streamingSetting, "false", StringComparison.OrdinalIgnoreCase);
+    using var generator = new LlamaResponseGenerator(llmToken!, Environment.GetEnvironmentVariable("EYE_SPIKE_TOKEN"),
+        streamingEnabled: streamingEnabled);
     var listener = new EarListener(vadModel, whisperModel, mouth, generator,
         utterance => earEvents.Publish(utterance), filterOptions, conversationDuration, bridgeMode: false);
     try

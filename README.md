@@ -85,6 +85,10 @@ Invoke-WebRequest "http://127.0.0.1:9880/v1/irodori/synthesize" -Method Post `
 
 統合コンソールの `[mouth]` 再生ログにも、口APIが返す実際の seed と caption をJSONで表示します。日本語captionはログ上では `\uXXXX` にエスケープされますが、JSONとして読み取ると元の文字列に戻ります。
 
+脳のトークンストリーミングは既定で有効です。確定文を同じ `POST /speak` のNDJSON本文へ逐次送り、口側で1発話として扱います。先頭行は通常の `SpeakRequest`（最初の文と声設定）、以降は1行1文のJSON文字列、本文の終了が発話の終了です。声設定は最初に一度だけ解決し、前の文の再生中に次の文を先行合成します。生成待ち・合成待ちの間もガードを保持し、最後の再生終了後に猶予を適用します。生成途中で失敗した場合はそれ以降の文を追加せず、送信済みの文の再生を完了し、エラーと生成済みの部分履歴を残します。通常のJSONによる `/speak` も従来どおり使えます。この変更後は MouthSpike と統合コンソールの両方を再起動してください。
+
+`[response]` の `first voice` と `[total]` は、口側で記録した最初の再生開始時刻と発話終了時刻の差です。全チャンクの合成時間合計や、後続文の待ち時間は加算しません（合成時間合計は `[mouth]` に表示）。実際の音声デバイスからの出音にはデバイス側の遅延が加わります。`INTEGRATION_BRAIN_STREAMING=0` で従来の全文生成後の合成に戻せます。
+
 ### 自己ループ対策の調整
 
 各オプションは起動前に該当プロセスの環境変数で設定します。未設定なら既定値を使用します。
@@ -93,6 +97,7 @@ Invoke-WebRequest "http://127.0.0.1:9880/v1/irodori/synthesize" -Method Post `
 | --- | --- | --- | --- |
 | `MOUTH_GUARD_TAIL_MS` | MouthSpike | `1500` | 0～60000 ミリ秒。実際の再生終了後もガードを維持する時間。 |
 | `MOUTH_SPIKE_SENTENCE_STREAMING` | MouthSpike | `1` | `1`: 文単位で先読み再生、`0`: 全文合成。 |
+| `INTEGRATION_BRAIN_STREAMING` | IntegrationConsole | `1` | `0` または `false` で脳のトークンストリーミングを無効化し、全文生成後に口へ渡す。 |
 | `EAR_VAD_THRESHOLD` | IntegrationConsole | `0.65` | 0～1。Silero の発話確率がこの値以上のフレームを発話として扱う。小数点は `.`。 |
 | `EAR_MIN_SPEECH_MS` | IntegrationConsole | `450` | 0～60000 ミリ秒。通常区間のVAD有声フレーム合計の最小値（パディングと無音を除く）。誤検出の抑制は主にno-speech判定と再生ガードが担います。 |
 | `EAR_MIN_WAKE_ONLY_SPEECH_MS` | IntegrationConsole | `900` | 0～60000 ミリ秒。「カレナ」だけの認識に要求する有声時間。短い残響・誤認識で起動しにくくする。 |
