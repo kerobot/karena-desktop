@@ -117,7 +117,7 @@ public sealed class PersonalityMemory
         if (_estimatingScene)
         {
             _contextStrength = ContextStrength(utterance!);
-            if (Regex.IsMatch(utterance!, @"(?:もっと|続けて|そのまま|もう一度)", RegexOptions.CultureInvariant))
+            if (Regex.IsMatch(utterance!, @"^\s*(?:もっと|続けて|そのまま|もう一度)[、。！？!?…\s]*$", RegexOptions.CultureInvariant))
             {
                 _contextStrength = Math.Max(_contextStrength, ContextStrength(recentUser ?? ""));
                 foreach (var tag in _tagStrengths)
@@ -139,7 +139,7 @@ public sealed class PersonalityMemory
 
     private void ObserveTag(int strength)
     {
-        if (!_estimatingScene || strength <= 0)
+        if (!_estimatingScene || strength <= 0 || strength > _contextStrength + 1)
             return;
         var previous = _sceneStrength;
         UpdateScene(Math.Max(_contextStrength, strength));

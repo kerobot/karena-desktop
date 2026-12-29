@@ -101,6 +101,8 @@ public sealed class LlamaResponseGenerator : IStreamingResponseGenerator, IDispo
             string? text = null;
             for (var attempt = 0; attempt < 2; attempt++)
             {
+                if (attempt > 0)
+                    BeginHumidityTurn(incoming.Text);
                 using var request = CreateRequest("v1/chat/completions", new
                 {
                     model = "local-model",
@@ -195,9 +197,11 @@ public sealed class LlamaResponseGenerator : IStreamingResponseGenerator, IDispo
             var retained = new List<Message>(_history);
             var requestMessages = await PrepareMessagesAsync(incoming, user, image, retained, cancellationToken);
             var timer = Stopwatch.StartNew();
-            var tagFilter = _memory?.IsEnabled == true ? _memory.CreateTagFilter() : null;
             for (var attempt = 0; attempt < 2; attempt++)
             {
+                if (attempt > 0)
+                    BeginHumidityTurn(incoming.Text);
+                var tagFilter = _memory?.IsEnabled == true ? _memory.CreateTagFilter() : null;
                 var generated = new StringBuilder();
                 var sentenceBuffer = new StreamingSentenceBuffer();
                 double? firstTokenMilliseconds = null;

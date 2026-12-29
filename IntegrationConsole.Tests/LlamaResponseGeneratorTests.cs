@@ -168,7 +168,7 @@ public sealed class LlamaResponseGeneratorTests
             using var generator = new LlamaResponseGenerator("llm-test", client: new HttpClient(handler),
                 memory: memory, historyCompressionEnabled: false);
             string? firstStyle = null;
-            var result = await generator.GenerateStreamingAsync(Incoming("こんにちは"), (_, _) =>
+            var result = await generator.GenerateStreamingAsync(Incoming("甘えたい"), (_, _) =>
             {
                 firstStyle ??= memory.StyleCaption;
                 return Task.CompletedTask;
@@ -176,6 +176,42 @@ public sealed class LlamaResponseGeneratorTests
             Assert.StartsWith("<breathy>", result.Response.Text);
             Assert.Equal(PersonalityMemory.HumidityConfiguration.Default.Levels[2].StyleCaption, firstStyle);
             await generator.GenerateAsync(Incoming("おはよう"), CancellationToken.None);
+            Assert.Equal("normal", memory.CurrentHumidityLevel);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [Fact]
+    public async Task StreamingRetryDiscardsIncompleteTagAndFallsBackToBaselineOnFailure()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "karena-memory-test-" + Guid.NewGuid());
+        Directory.CreateDirectory(directory);
+        try
+        {
+            File.WriteAllText(Path.Combine(directory, "state.json"),
+                """{"intimacy":0,"experienceStage":"close"}""");
+            var memory = PersonalityMemory.Load(directory);
+            var handler = new FakeServer();
+            var broken = "data: {\"choices\":[{\"delta\":{\"content\":\"<sh\"}}]}\n\n" +
+                "data: {invalid}\n\n";
+            handler.StreamResponses.Enqueue(broken);
+            handler.StreamResponses.Enqueue(
+                "data: {\"choices\":[{\"delta\":{\"content\":\"こんにちは！\"}}]}\n\n" +
+                "data: [DONE]\n\n");
+            handler.StreamResponses.Enqueue(broken);
+            handler.StreamResponses.Enqueue(broken);
+            using var generator = new LlamaResponseGenerator("llm-test", client: new HttpClient(handler),
+                memory: memory, log: _ => { }, historyCompressionEnabled: false);
+            var response = await generator.GenerateStreamingAsync(Incoming("こんにちは"),
+                (_, _) => Task.CompletedTask, CancellationToken.None);
+            Assert.Equal("こんにちは！", response.Response.Text);
+            string? fallbackStyle = null;
+            await generator.GenerateStreamingAsync(Incoming("抱きしめて"), (_, _) =>
+            {
+                fallbackStyle = memory.StyleCaption;
+                return Task.CompletedTask;
+            }, CancellationToken.None);
+            Assert.Equal(PersonalityMemory.HumidityConfiguration.Default.Levels[0].StyleCaption, fallbackStyle);
             Assert.Equal("normal", memory.CurrentHumidityLevel);
         }
         finally { Directory.Delete(directory, recursive: true); }

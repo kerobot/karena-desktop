@@ -142,7 +142,7 @@ public sealed class StreamingPlaybackTests
             using var brain = new StreamingBrain();
             using var generator = new LlamaResponseGenerator("brain-test", client: new HttpClient(brain),
                 memory: memory, log: _ => { }, historyCompressionEnabled: false);
-            var incoming = new Utterance { Id = Guid.NewGuid(), Direction = "ear", Text = "こんにちは" };
+            var incoming = new Utterance { Id = Guid.NewGuid(), Direction = "ear", Text = "甘えたい" };
             var sentences = Channel.CreateUnbounded<string>();
             var generation = generator.GenerateStreamingAsync(incoming,
                 (sentence, ct) => sentences.Writer.WriteAsync(sentence, ct).AsTask(), token);

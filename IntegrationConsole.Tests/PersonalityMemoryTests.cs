@@ -76,12 +76,16 @@ public sealed class PersonalityMemoryTests
             memory.BeginHumidityTurn("今日は楽しかった！");
             Assert.Equal("normal", memory.CurrentHumidityLevel);
             var filter = memory.CreateTagFilter();
-            Assert.Equal("", filter.Append("<bre"));
-            Assert.Equal("<breathy>うん", filter.Append("athy>うん"));
-            Assert.Equal("warm", memory.CurrentHumidityLevel);
+            Assert.Equal("", filter.Append("<sh"));
+            Assert.Equal("<shy>うん", filter.Append("y>うん"));
+            Assert.Equal("shy", memory.CurrentHumidityLevel);
             Assert.Equal("<soft>うん", filter.Append("<soft>うん"));
-            Assert.Equal("warm", memory.CurrentHumidityLevel);
+            Assert.Equal("shy", memory.CurrentHumidityLevel);
+            memory.BeginHumidityTurn("もっと勉強しよう", "抱きしめて", "<breathy>うん");
+            Assert.Equal("normal", memory.CurrentHumidityLevel);
             memory.BeginHumidityTurn("おはよう！");
+            Assert.Equal("normal", memory.CurrentHumidityLevel);
+            Assert.Equal("うん", memory.FilterResponse("<moan>うん", out _));
             Assert.Equal("normal", memory.CurrentHumidityLevel);
             Assert.Contains(logs, entry => entry.Contains("scene strength 2") && entry.Contains("scene"));
         }
