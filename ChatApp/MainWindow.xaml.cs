@@ -166,9 +166,16 @@ public partial class MainWindow : Window
             if (status is null)
                 return;
             AffinityText.Text = status.Intimacy.ToString();
-            HumidityHearts.Text = status.HumidityIndex < 4
-                ? new string('♥', Math.Max(0, status.HumidityIndex) + 1)
-                : $"♥ × {status.HumidityIndex + 1L}";
+            var humidityIndex = status.HumidityIndex ?? status.HumidityLevel switch
+            {
+                "shy" => 1,
+                "warm" => 2,
+                "maximum" => 3,
+                _ => 0
+            };
+            HumidityHearts.Text = humidityIndex < 4
+                ? new string('♥', Math.Max(0, humidityIndex) + 1)
+                : $"♥ × {humidityIndex + 1L}";
             StatusText.Text = status.IsSpeaking ? "カレナが話しています" : "接続中";
             AudioStatusText.Text = status.IsSpeaking ? "🔊 カレナが発話中" : "🎙 聞き取り中";
             _expression = status.Expression;
@@ -351,5 +358,5 @@ public partial class MainWindow : Window
 
     private sealed record ChatLogEntry(string Label, string Text, Brush Background);
     private sealed record ChatStatus(int Intimacy, string HumidityLevel, int SceneStrength,
-        string Expression, bool IsSpeaking, int HumidityIndex);
+        string Expression, bool IsSpeaking, int? HumidityIndex);
 }
