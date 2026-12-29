@@ -111,7 +111,7 @@ public sealed class SpeechPlaybackQueue : IAsyncDisposable
                 var settings = _ttsClient.ResolveVoiceSettings(speech.VoiceSettings);
                 var tagCarryover = _tagCarryover ? new SentenceTagCarryover() : null;
                 Log(speech, $"chunks: {speech.ChunkCount?.ToString() ?? "streaming"}");
-                if (!await chunks.MoveNextAsync().ConfigureAwait(false))
+                if (!await MoveNextSpeakableAsync(chunks).ConfigureAwait(false))
                     throw new InvalidDataException("The speech stream was empty.");
                 var first = await SynthesizeChunkAsync(speech, settings,
                     tagCarryover?.Apply(chunks.Current) ?? chunks.Current, 0).ConfigureAwait(false);
@@ -156,7 +156,7 @@ public sealed class SpeechPlaybackQueue : IAsyncDisposable
                     }
 
                     async Task<(SynthesizedSpeech Speech, double Milliseconds)?> PrefetchAsync(int index) =>
-                        await chunks.MoveNextAsync().ConfigureAwait(false)
+                        await MoveNextSpeakableAsync(chunks).ConfigureAwait(false)
                             ? await SynthesizeChunkAsync(speech, settings,
                                 tagCarryover?.Apply(chunks.Current) ?? chunks.Current, index).ConfigureAwait(false)
                             : null;
@@ -182,6 +182,14 @@ public sealed class SpeechPlaybackQueue : IAsyncDisposable
                 speech.PrefetchCancellation.Dispose();
             }
         }
+    }
+
+    private static async Task<bool> MoveNextSpeakableAsync(IAsyncEnumerator<string> chunks)
+    {
+        while (await chunks.MoveNextAsync().ConfigureAwait(false))
+            if (SentenceSplitter.ContainsSpeakableText(chunks.Current))
+                return true;
+        return false;
     }
 
     private async Task<(SynthesizedSpeech Speech, double Milliseconds)> SynthesizeChunkAsync(

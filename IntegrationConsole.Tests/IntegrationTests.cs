@@ -49,6 +49,18 @@ public sealed class IntegrationTests
         Assert.Null(buffer.Complete());
     }
 
+    [Fact]
+    public void StreamingSentenceBuffer_DropsTagOnlyAndPunctuationOnlyFragments()
+    {
+        var buffer = new StreamingSentenceBuffer();
+        Assert.Empty(buffer.Append("</whisper>"));
+        Assert.Null(buffer.Complete());
+        Assert.Empty(buffer.Append(new string('！', 20)));
+        Assert.Equal(new[] { "これは二十文字を十分に超えるので通常の文章として確定する。" },
+            buffer.Append("これは二十文字を十分に超えるので通常の文章として確定する。"));
+        Assert.Null(buffer.Complete());
+    }
+
     [Theory]
     [InlineData("カレナ、こんにちは", true)]
     [InlineData("かな、こんにちは", false)]

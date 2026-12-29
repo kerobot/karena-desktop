@@ -142,6 +142,34 @@ public sealed class SpeechPlaybackQueueTests
     }
 
     [Fact]
+    public async Task Streaming_DoesNotSynthesizeTagOnlyTrailingChunk()
+    {
+        var tts = new FakeTtsClient();
+        var player = new BlockingAudioPlayer();
+        player.ReleaseFirstPlay.TrySetResult();
+        using var guard = new SpeechActivityGuard(_ => { });
+        await using var queue = new SpeechPlaybackQueue(tts, player, guard, log: _ => { });
+        var chunks = Stream("最初の文章は普通に話します。", "次の文章も通常どおり読み上げます！", "</whisper>");
+
+        await queue.EnqueueStreamingAsync(chunks);
+
+        Assert.Equal(new[]
+        {
+            "最初の文章は普通に話します。",
+            "次の文章も通常どおり読み上げます！"
+        }, tts.Synthesized);
+    }
+
+    private static async IAsyncEnumerable<string> Stream(params string[] chunks)
+    {
+        foreach (var chunk in chunks)
+        {
+            yield return chunk;
+            await Task.Yield();
+        }
+    }
+
+    [Fact]
     public async Task LiveStream_KeepsGuardWhileWaitingForLaterSentence()
     {
         var clock = new ManualClock();
