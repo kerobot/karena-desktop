@@ -5,6 +5,71 @@ namespace MouthSpike.Tests;
 
 public sealed class SpeechPlaybackQueueTests
 {
+    private const string ThreeChunks = "1111111111111111111。2222222222222222222！3333333333333333333？";
+
+    [Fact]
+    public async Task Streaming_PrefetchesOnlyNextChunkAndKeepsGuardAcrossSlowSynthesis()
+    {
+        var clock = new ManualClock();
+        using var guard = new SpeechActivityGuard(_ => { }, clock);
+        var tts = new ControlledTtsClient();
+        var player = new BlockingAudioPlayer();
+        var logs = new List<string>();
+        await using var queue = new SpeechPlaybackQueue(tts, player, guard, TimeSpan.FromSeconds(1), logs.Add);
+
+        var speech = queue.EnqueueAsync(ThreeChunks);
+        await tts.SecondStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(2, tts.Count);
+        Assert.Equal(1, player.PlayCount);
+        var initialExpiry = guard.ExpiresAt;
+        player.ReleaseFirstPlay.TrySetResult();
+        clock.Advance(TimeSpan.FromSeconds(10));
+        Assert.True(guard.IsSpeaking);
+        tts.ReleaseSecond.TrySetResult();
+        await speech.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(3, tts.Count);
+        Assert.Equal(3, player.PlayCount);
+        Assert.Equal(1, player.MaximumConcurrentPlays);
+        Assert.True(guard.ExpiresAt > initialExpiry);
+        Assert.True(guard.ExpiresAt >= clock.GetUtcNow().AddSeconds(1));
+        Assert.Contains(logs, line => line.Contains("chunks: 3"));
+        Assert.Contains(logs, line => line.Contains("first playback started in"));
+        Assert.Contains(logs, line => line.Contains("chunk 2; characters 20"));
+    }
+
+    [Fact]
+    public async Task Streaming_FailedPrefetchStopsUtteranceAndRetainsTail()
+    {
+        var tts = new ControlledTtsClient(failSecond: true);
+        var player = new BlockingAudioPlayer();
+        using var guard = new SpeechActivityGuard(_ => { });
+        var logs = new List<string>();
+        await using var queue = new SpeechPlaybackQueue(tts, player, guard, log: logs.Add);
+        var speech = queue.EnqueueAsync(ThreeChunks);
+        await tts.SecondStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        tts.ReleaseSecond.TrySetResult();
+        player.ReleaseFirstPlay.TrySetResult();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => speech);
+        Assert.Equal(2, tts.Count);
+        Assert.Equal(1, player.PlayCount);
+        Assert.True(guard.IsSpeaking);
+        Assert.Contains(logs, line => line.Contains("speech failed (InvalidOperationException)"));
+    }
+
+    [Fact]
+    public async Task StreamingDisabled_SynthesizesWholeTextOnce()
+    {
+        var tts = new FakeTtsClient();
+        var player = new BlockingAudioPlayer();
+        player.ReleaseFirstPlay.TrySetResult();
+        using var guard = new SpeechActivityGuard(_ => { });
+        await using var queue = new SpeechPlaybackQueue(tts, player, guard, sentenceStreaming: false);
+        await queue.EnqueueAsync(ThreeChunks);
+        Assert.Equal([ThreeChunks], tts.Synthesized);
+        Assert.Equal(1, player.PlayCount);
+    }
+
     [Fact]
     public async Task PlaybackOverrun_RemainsGuardedUntilAfterActualCompletion()
     {
@@ -70,6 +135,25 @@ public sealed class SpeechPlaybackQueueTests
         {
             Synthesized.Add(text);
             return Task.FromResult(new byte[] { 1, 2, 3 });
+        }
+    }
+
+    private sealed class ControlledTtsClient(bool failSecond = false) : ITextToSpeechClient
+    {
+        private int _count;
+        public int Count => Volatile.Read(ref _count);
+        public TaskCompletionSource SecondStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource ReleaseSecond { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task<byte[]> SynthesizeAsync(string text, CancellationToken cancellationToken = default)
+        {
+            if (Interlocked.Increment(ref _count) == 2)
+            {
+                SecondStarted.TrySetResult();
+                await ReleaseSecond.Task.WaitAsync(cancellationToken);
+                if (failSecond) throw new InvalidOperationException("Synthesis failed.");
+            }
+            return [1, 2, 3];
         }
     }
 

@@ -7,6 +7,57 @@ namespace MouthSpike.Tests;
 
 public sealed class IrodoriTtsClientTests
 {
+    [Theory]
+    [InlineData(IrodoriTtsApiMode.Native, false)]
+    [InlineData(IrodoriTtsApiMode.Native, true)]
+    [InlineData(IrodoriTtsApiMode.OpenAiCompatible, false)]
+    [InlineData(IrodoriTtsApiMode.OpenAiCompatible, true)]
+    public async Task Streaming_UsesSameVoiceConditionsForEveryChunk(IrodoriTtsApiMode mode, bool random)
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            using var handler = new RecordingHandler();
+            using var http = new HttpClient(handler);
+            var client = new IrodoriTtsClient(http, new Uri("http://127.0.0.1:9880"),
+                "test-token", "irodori-tts", "karena", referenceAudio: path, apiMode: mode);
+            using var guard = new SpeechActivityGuard(_ => { });
+            await using var queue = new SpeechPlaybackQueue(client, new ImmediatePlayer(), guard, log: _ => { });
+            var result = await queue.EnqueueWithTimingsAsync(
+                "1111111111111111111。2222222222222222222！",
+                voiceSettings: new VoiceSettings(RandomSeed: random));
+
+            Assert.Equal(2, handler.Bodies.Count);
+            using var first = JsonDocument.Parse(handler.Bodies[0]);
+            using var second = JsonDocument.Parse(handler.Bodies[1]);
+            var a = first.RootElement;
+            var b = second.RootElement;
+            var aSettings = mode == IrodoriTtsApiMode.Native ? a : a.GetProperty("irodori");
+            var bSettings = mode == IrodoriTtsApiMode.Native ? b : b.GetProperty("irodori");
+            Assert.Equal(aSettings.GetProperty("seed").GetUInt64(), bSettings.GetProperty("seed").GetUInt64());
+            Assert.Equal(result.Seed, aSettings.GetProperty("seed").GetUInt64());
+            if (!random) Assert.Equal(VoiceSettings.DefaultSeed, result.Seed);
+            Assert.Equal(VoiceSettings.DefaultStyleCaption, aSettings.GetProperty("style_caption").GetString());
+            Assert.Equal(aSettings.GetProperty("style_caption").GetString(), bSettings.GetProperty("style_caption").GetString());
+            if (mode == IrodoriTtsApiMode.Native)
+            {
+                Assert.Equal(!random, a.TryGetProperty("reference_audio", out _));
+                Assert.Equal(!random, b.TryGetProperty("reference_audio", out _));
+                Assert.Equal(random, a.TryGetProperty("voice_caption", out _));
+                Assert.Equal(random, b.TryGetProperty("voice_caption", out _));
+            }
+            else
+            {
+                Assert.Equal("karena", a.GetProperty("voice").GetString());
+                Assert.Equal("karena", b.GetProperty("voice").GetString());
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     [Fact]
     public async Task SynthesizeAsync_FixedModeUsesReferenceWithoutVoiceCaption()
     {
@@ -343,6 +394,7 @@ public sealed class IrodoriTtsClientTests
 
     private sealed class RecordingHandler : HttpMessageHandler
     {
+        public List<string> Bodies { get; } = [];
         public HttpMethod? Method { get; private set; }
 
         public string? Path { get; private set; }
@@ -365,11 +417,20 @@ public sealed class IrodoriTtsClientTests
             AuthorizationScheme = request.Headers.Authorization?.Scheme;
             AuthorizationParameter = request.Headers.Authorization?.Parameter;
             Body = await request.Content!.ReadAsStringAsync(cancellationToken);
+            Bodies.Add(Body);
 
             return new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new ByteArrayContent([1, 2, 3])
             };
         }
+
+    }
+
+    private sealed class ImmediatePlayer : IAudioPlayer
+    {
+        public TimeSpan GetDuration(ReadOnlyMemory<byte> wavAudio) => TimeSpan.FromMilliseconds(100);
+        public Task PlayAsync(ReadOnlyMemory<byte> wavAudio, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
     }
 }

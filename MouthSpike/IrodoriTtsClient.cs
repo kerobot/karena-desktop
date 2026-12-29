@@ -7,6 +7,14 @@ namespace MouthSpike;
 
 public interface ITextToSpeechClient
 {
+    VoiceSettings ResolveVoiceSettings(VoiceSettings? settings)
+    {
+        var selected = settings ?? new VoiceSettings();
+        return selected.RandomSeed
+            ? selected with { Seed = VoiceSettings.CreateRandomSeed(), RandomSeed = false, RandomVoice = true }
+            : selected;
+    }
+
     Task<byte[]> SynthesizeAsync(string text, CancellationToken cancellationToken = default);
     Task<byte[]> SynthesizeAsync(string text, VoiceSettings? settings, CancellationToken cancellationToken = default) =>
         SynthesizeAsync(text, cancellationToken);
@@ -106,6 +114,18 @@ public sealed class IrodoriTtsClient : ITextToSpeechClient
     public Task<byte[]> SynthesizeAsync(string text, CancellationToken cancellationToken = default) =>
         SynthesizeAsync(text, null, cancellationToken);
 
+    public VoiceSettings ResolveVoiceSettings(VoiceSettings? settings)
+    {
+        var selected = settings ?? new VoiceSettings();
+        var random = selected.RandomSeed || (selected.Seed is null && _seed is null);
+        return selected with
+        {
+            Seed = random ? VoiceSettings.CreateRandomSeed() : selected.Seed ?? _seed,
+            RandomSeed = false,
+            RandomVoice = random
+        };
+    }
+
     public async Task<byte[]> SynthesizeAsync(
         string text, VoiceSettings? settings, CancellationToken cancellationToken = default)
         => (await SynthesizeWithVoiceAsync(text, settings, cancellationToken).ConfigureAwait(false)).Audio;
@@ -118,7 +138,7 @@ public sealed class IrodoriTtsClient : ITextToSpeechClient
             throw new ArgumentException("Invalid voice settings.", nameof(settings));
         var voiceCaption = settings?.VoiceCaption ?? _voiceCaption ?? VoiceSettings.DefaultVoiceCaption;
         var styleCaption = settings?.StyleCaption ?? _styleCaption ?? VoiceSettings.DefaultStyleCaption;
-        var randomSeed = settings?.RandomSeed == true || (settings?.Seed is null && _seed is null);
+        var randomSeed = settings?.RandomVoice == true || settings?.RandomSeed == true || (settings?.Seed is null && _seed is null);
         var seed = settings?.RandomSeed == true ? null : settings?.Seed ?? _seed;
         if (seed is null)
             seed = VoiceSettings.CreateRandomSeed();
