@@ -52,9 +52,38 @@ public sealed class SpeechPlaybackQueue : IAsyncDisposable
 
         if (voiceSettings is not null && !voiceSettings.IsValid())
             throw new ArgumentException("Invalid voice settings.", nameof(voiceSettings));
-        var speech = new QueuedSpeech(text, utteranceId, voiceSettings, acceptedAt ?? Stopwatch.GetTimestamp());
-        await _queue.Writer.WriteAsync(speech, cancellationToken).ConfigureAwait(false);
-        return await speech.Completion.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var chunks = _sentenceStreaming ? SentenceSplitter.Split(text) : [text];
+        return await EnqueueStreamingAsync(EnumerateChunks(chunks), cancellationToken, utteranceId,
+            voiceSettings, acceptedAt, chunks.Count).ConfigureAwait(false);
+    }
+
+    public async Task<SpeechPlaybackTimings> EnqueueStreamingAsync(
+        IAsyncEnumerable<string> chunks, CancellationToken cancellationToken = default, Guid? utteranceId = null,
+        VoiceSettings? voiceSettings = null, long? acceptedAt = null, int? chunkCount = null)
+    {
+        ArgumentNullException.ThrowIfNull(chunks);
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        if (voiceSettings is not null && !voiceSettings.IsValid())
+            throw new ArgumentException("Invalid voice settings.", nameof(voiceSettings));
+        var speech = new QueuedSpeech(chunks, chunkCount, utteranceId, voiceSettings,
+            acceptedAt ?? Stopwatch.GetTimestamp(), cancellationToken);
+        try
+        {
+            await _queue.Writer.WriteAsync(speech, cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            speech.PrefetchCancellation.Dispose();
+            throw;
+        }
+        return await speech.Completion.Task.ConfigureAwait(false);
+    }
+
+    private static async IAsyncEnumerable<string> EnumerateChunks(IReadOnlyList<string> chunks)
+    {
+        foreach (var chunk in chunks)
+            yield return chunk;
+        await Task.CompletedTask;
     }
 
     public async ValueTask DisposeAsync()
@@ -74,50 +103,56 @@ public sealed class SpeechPlaybackQueue : IAsyncDisposable
         {
             try
             {
-                var chunks = _sentenceStreaming ? SentenceSplitter.Split(speech.Text) : [speech.Text];
+                await using var chunks = speech.Chunks.GetAsyncEnumerator(speech.CancellationToken);
                 var settings = _ttsClient.ResolveVoiceSettings(speech.VoiceSettings);
-                Log(speech, $"chunks: {chunks.Count}");
-                var first = await SynthesizeChunkAsync(speech, settings, chunks[0], 0).ConfigureAwait(false);
+                Log(speech, $"chunks: {speech.ChunkCount?.ToString() ?? "streaming"}");
+                if (!await chunks.MoveNextAsync().ConfigureAwait(false))
+                    throw new InvalidDataException("The speech stream was empty.");
+                var first = await SynthesizeChunkAsync(speech, settings, chunks.Current, 0).ConfigureAwait(false);
                 var synthesisMilliseconds = first.Milliseconds;
                 var playbackMilliseconds = 0.0;
                 var current = first.Speech;
+                DateTimeOffset? firstPlaybackStartedAt = null;
                 _guard.BeginPlayback(_audioPlayer.GetDuration(current.Audio), _guardTail);
                 try
                 {
-                    for (var i = 0; i < chunks.Count; i++)
+                    for (var i = 0; ; i++)
                     {
-                        Log(speech, "playback started");
-                        if (i == 0)
-                            Log(speech, $"first playback started in {Stopwatch.GetElapsedTime(speech.AcceptedAt).TotalMilliseconds:F0} ms");
                         var playback = Stopwatch.StartNew();
-                        var playing = _audioPlayer.PlayAsync(current.Audio);
-                        var next = i + 1 < chunks.Count
-                            ? SynthesizeChunkAsync(speech, settings, chunks[i + 1], i + 1)
-                            : null;
+                        var playing = _audioPlayer.PlayAsync(current.Audio, startedAt =>
+                        {
+                            firstPlaybackStartedAt ??= startedAt;
+                            Log(speech, "playback started");
+                            if (i == 0)
+                                Log(speech, $"first playback started in {Stopwatch.GetElapsedTime(speech.AcceptedAt).TotalMilliseconds:F0} ms");
+                        });
+                        var next = PrefetchAsync(i + 1);
                         try
                         {
                             await playing.ConfigureAwait(false);
                         }
                         catch
                         {
-                            if (next is not null)
-                            {
-                                try { await next.ConfigureAwait(false); }
-                                catch { }
-                            }
+                            speech.PrefetchCancellation.Cancel();
+                            try { await next.ConfigureAwait(false); }
+                            catch { }
                             throw;
                         }
                         playback.Stop();
                         playbackMilliseconds += playback.Elapsed.TotalMilliseconds;
                         Log(speech, $"playback completed in {playback.Elapsed.TotalMilliseconds:F0} ms");
-                        if (next is not null)
-                        {
-                            var result = await next.ConfigureAwait(false);
-                            synthesisMilliseconds += result.Milliseconds;
-                            current = result.Speech;
-                            _guard.Extend(_audioPlayer.GetDuration(current.Audio));
-                        }
+                        var result = await next.ConfigureAwait(false);
+                        if (result is null)
+                            break;
+                        synthesisMilliseconds += result.Value.Milliseconds;
+                        current = result.Value.Speech;
+                        _guard.Extend(_audioPlayer.GetDuration(current.Audio));
                     }
+
+                    async Task<(SynthesizedSpeech Speech, double Milliseconds)?> PrefetchAsync(int index) =>
+                        await chunks.MoveNextAsync().ConfigureAwait(false)
+                            ? await SynthesizeChunkAsync(speech, settings, chunks.Current, index).ConfigureAwait(false)
+                            : null;
                 }
                 finally
                 {
@@ -127,12 +162,17 @@ public sealed class SpeechPlaybackQueue : IAsyncDisposable
                     synthesisMilliseconds, playbackMilliseconds,
                     first.Speech.VoiceSettings.Seed ?? VoiceSettings.DefaultSeed,
                     first.Speech.VoiceSettings.VoiceCaption ?? VoiceSettings.DefaultVoiceCaption,
-                    first.Speech.VoiceSettings.StyleCaption ?? VoiceSettings.DefaultStyleCaption));
+                    first.Speech.VoiceSettings.StyleCaption ?? VoiceSettings.DefaultStyleCaption,
+                    firstPlaybackStartedAt));
             }
             catch (Exception exception)
             {
                 Log(speech, $"speech failed ({exception.GetType().Name})");
                 speech.Completion.TrySetException(exception);
+            }
+            finally
+            {
+                speech.PrefetchCancellation.Dispose();
             }
         }
     }
@@ -142,7 +182,7 @@ public sealed class SpeechPlaybackQueue : IAsyncDisposable
     {
         Log(speech, $"synthesis started; chunk {index + 1}; characters {text.Length}");
         var synthesis = Stopwatch.StartNew();
-        var result = await _ttsClient.SynthesizeWithVoiceAsync(text, settings).ConfigureAwait(false);
+        var result = await _ttsClient.SynthesizeWithVoiceAsync(text, settings, speech.CancellationToken).ConfigureAwait(false);
         synthesis.Stop();
         Log(speech, $"synthesis completed in {synthesis.Elapsed.TotalMilliseconds:F0} ms; chunk {index + 1}; characters {text.Length}");
         return (result, synthesis.Elapsed.TotalMilliseconds);
@@ -151,9 +191,14 @@ public sealed class SpeechPlaybackQueue : IAsyncDisposable
     private void Log(QueuedSpeech speech, string message) =>
         _log(speech.UtteranceId is { } id ? $"{message}; id {id}" : message);
 
-    private sealed class QueuedSpeech(string text, Guid? utteranceId, VoiceSettings? voiceSettings, long acceptedAt)
+    private sealed class QueuedSpeech(IAsyncEnumerable<string> chunks, int? chunkCount, Guid? utteranceId,
+        VoiceSettings? voiceSettings, long acceptedAt, CancellationToken cancellationToken)
     {
-        public string Text { get; } = text;
+        public IAsyncEnumerable<string> Chunks { get; } = chunks;
+        public int? ChunkCount { get; } = chunkCount;
+        public CancellationTokenSource PrefetchCancellation { get; } =
+            CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        public CancellationToken CancellationToken => PrefetchCancellation.Token;
         public Guid? UtteranceId { get; } = utteranceId;
         public VoiceSettings? VoiceSettings { get; } = voiceSettings;
         public long AcceptedAt { get; } = acceptedAt;
@@ -168,4 +213,5 @@ public sealed record SpeechPlaybackTimings(
     double PlaybackMilliseconds,
     ulong Seed,
     string VoiceCaption,
-    string StyleCaption);
+    string StyleCaption,
+    DateTimeOffset? FirstPlaybackStartedAt = null);

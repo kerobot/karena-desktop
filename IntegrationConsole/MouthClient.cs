@@ -1,5 +1,6 @@
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.Encodings.Web;
@@ -75,6 +76,70 @@ public sealed class MouthClient : IDisposable
         if (result.Id != id)
             throw new InvalidDataException("The mouth service returned a mismatched utterance ID.");
         return result;
+    }
+
+    public async Task<SpeakResponse> SpeakStreamingAsync(Guid id, IAsyncEnumerable<string> sentences,
+        CancellationToken cancellationToken)
+    {
+        await using var enumerator = sentences.GetAsyncEnumerator(cancellationToken);
+        if (!await enumerator.MoveNextAsync())
+            throw new InvalidDataException("Streaming response produced no speech.");
+        using var request = CreateRequest(HttpMethod.Post, new Uri(_baseAddress, "speak"));
+        var first = _voiceMode == ConsoleVoiceMode.Fixed
+            ? new SpeakRequest(id, DateTimeOffset.UtcNow, enumerator.Current, VoiceSettings.DefaultVoiceCaption,
+                VoiceSettings.DefaultStyleCaption, VoiceSettings.DefaultSeed)
+            : new SpeakRequest(id, DateTimeOffset.UtcNow, enumerator.Current, VoiceSettings.DefaultVoiceCaption,
+                VoiceSettings.DefaultStyleCaption, RandomSeed: true);
+        request.Content = new SentenceStreamContent(first, enumerator, _log);
+        using var response = await _httpClient.SendAsync(request, cancellationToken);
+        response.EnsureSuccessStatusCode();
+        var result = await response.Content.ReadFromJsonAsync<SpeakResponse>(
+            options: RequestJsonOptions, cancellationToken: cancellationToken)
+            ?? throw new InvalidDataException("The mouth service returned an empty response.");
+        if (result.Id != id || result.FirstPlaybackStartedAt is null)
+            throw new InvalidDataException("The mouth service returned invalid streaming playback timings.");
+        return result;
+    }
+
+    private sealed class SentenceStreamContent : HttpContent
+    {
+        private readonly SpeakRequest _first;
+        private readonly IAsyncEnumerator<string> _sentences;
+        private readonly Action<string> _log;
+
+        public SentenceStreamContent(SpeakRequest first, IAsyncEnumerator<string> sentences, Action<string> log)
+        {
+            _first = first;
+            _sentences = sentences;
+            _log = log;
+            Headers.ContentType = new MediaTypeHeaderValue("application/x-ndjson") { CharSet = "utf-8" };
+        }
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
+
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
+            SerializeToStreamAsync(stream, context, CancellationToken.None);
+
+        protected override async Task SerializeToStreamAsync(
+            Stream stream, TransportContext? context, CancellationToken cancellationToken)
+        {
+            using var writer = new StreamWriter(stream, new UTF8Encoding(false), leaveOpen: true);
+            var json = JsonSerializer.Serialize(_first, RequestJsonOptions);
+            _log($"POST /speak streaming request {json}");
+            await writer.WriteLineAsync(json.AsMemory(), cancellationToken);
+            await writer.FlushAsync(cancellationToken);
+            while (await _sentences.MoveNextAsync())
+            {
+                json = JsonSerializer.Serialize(_sentences.Current, RequestJsonOptions);
+                _log($"POST /speak streaming sentence {json}");
+                await writer.WriteLineAsync(json.AsMemory(), cancellationToken);
+                await writer.FlushAsync(cancellationToken);
+            }
+        }
     }
 
     public void Dispose() => _httpClient.Dispose();

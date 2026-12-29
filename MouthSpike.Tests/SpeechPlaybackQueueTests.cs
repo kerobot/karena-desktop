@@ -1,4 +1,5 @@
 using MouthSpike;
+using System.Threading.Channels;
 using Xunit;
 
 namespace MouthSpike.Tests;
@@ -71,6 +72,60 @@ public sealed class SpeechPlaybackQueueTests
     }
 
     [Fact]
+    public async Task LiveStream_KeepsGuardWhileWaitingForLaterSentence()
+    {
+        var clock = new ManualClock();
+        using var guard = new SpeechActivityGuard(_ => { }, clock);
+        var player = new BlockingAudioPlayer();
+        var sentences = Channel.CreateUnbounded<string>();
+        await using var queue = new SpeechPlaybackQueue(new FakeTtsClient(), player, guard,
+            guardTail: TimeSpan.FromSeconds(1));
+        var speech = queue.EnqueueStreamingAsync(sentences.Reader.ReadAllAsync());
+        try
+        {
+            sentences.Writer.TryWrite("first");
+            await player.FirstPlayStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            player.ReleaseFirstPlay.TrySetResult();
+            clock.Advance(TimeSpan.FromSeconds(10));
+
+            Assert.False(speech.IsCompleted);
+            Assert.True(guard.IsSpeaking);
+            Assert.Single(guard.Snapshot().Intervals);
+
+            sentences.Writer.TryWrite("second");
+            sentences.Writer.TryComplete();
+            await speech.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(2, player.PlayCount);
+            Assert.Single(guard.Snapshot().Intervals);
+            Assert.True(guard.ExpiresAt >= clock.GetUtcNow().AddSeconds(1));
+        }
+        finally
+        {
+            player.ReleaseFirstPlay.TrySetResult();
+            sentences.Writer.TryComplete();
+        }
+    }
+
+    [Fact]
+    public async Task LiveStream_PlaybackFailureCancelsPendingSentenceRead()
+    {
+        using var guard = new SpeechActivityGuard(_ => { });
+        var sentences = Channel.CreateUnbounded<string>();
+        await using var queue = new SpeechPlaybackQueue(new FakeTtsClient(), new FailingAudioPlayer(), guard);
+        sentences.Writer.TryWrite("first");
+        try
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                queue.EnqueueStreamingAsync(sentences.Reader.ReadAllAsync()).WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.True(guard.IsSpeaking);
+        }
+        finally
+        {
+            sentences.Writer.TryComplete();
+        }
+    }
+
+    [Fact]
     public async Task PlaybackOverrun_RemainsGuardedUntilAfterActualCompletion()
     {
         var clock = new ManualClock();
@@ -88,6 +143,28 @@ public sealed class SpeechPlaybackQueueTests
         Assert.True(guard.ExpiresAt >= clock.GetUtcNow().AddSeconds(1.5));
         clock.Advance(TimeSpan.FromSeconds(2));
         Assert.False(guard.IsSpeaking);
+    }
+
+    [Fact]
+    public async Task Timings_UsePlayerStartNotificationAfterDeviceSetup()
+    {
+        using var guard = new SpeechActivityGuard(_ => { });
+        var player = new DelayedStartPlayer();
+        await using var queue = new SpeechPlaybackQueue(new FakeTtsClient(), player, guard);
+        var speech = queue.EnqueueWithTimingsAsync("first");
+        try
+        {
+            await player.SetupStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.False(speech.IsCompleted);
+            player.ReleaseSetup.TrySetResult();
+            var timings = await speech.WaitAsync(TimeSpan.FromSeconds(5));
+
+            Assert.Equal(player.StartedAt, timings.FirstPlaybackStartedAt);
+        }
+        finally
+        {
+            player.ReleaseSetup.TrySetResult();
+        }
     }
 
     [Fact]
@@ -169,6 +246,25 @@ public sealed class SpeechPlaybackQueueTests
         public TimeSpan GetDuration(ReadOnlyMemory<byte> wavAudio) => TimeSpan.FromMilliseconds(100);
         public Task PlayAsync(ReadOnlyMemory<byte> wavAudio, CancellationToken cancellationToken = default) =>
             Task.FromException(new InvalidOperationException("Playback failed."));
+    }
+
+    private sealed class DelayedStartPlayer : IAudioPlayer
+    {
+        public TaskCompletionSource SetupStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource ReleaseSetup { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public DateTimeOffset StartedAt { get; private set; }
+        public TimeSpan GetDuration(ReadOnlyMemory<byte> audio) => TimeSpan.FromMilliseconds(100);
+        public Task PlayAsync(ReadOnlyMemory<byte> audio, CancellationToken cancellationToken = default) =>
+            throw new InvalidOperationException("The queue must request a playback-start notification.");
+
+        public async Task PlayAsync(ReadOnlyMemory<byte> audio, Action<DateTimeOffset> onStarted,
+            CancellationToken cancellationToken = default)
+        {
+            SetupStarted.TrySetResult();
+            await ReleaseSetup.Task.WaitAsync(cancellationToken);
+            StartedAt = DateTimeOffset.UtcNow;
+            onStarted(StartedAt);
+        }
     }
 
     private sealed class BlockingAudioPlayer : IAudioPlayer

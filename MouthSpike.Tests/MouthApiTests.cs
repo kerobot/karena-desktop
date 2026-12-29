@@ -264,6 +264,59 @@ public sealed class MouthApiTests
         Assert.Equal(StatusCodes.Status413PayloadTooLarge, oversized.Response.StatusCode);
     }
 
+    [Theory]
+    [InlineData("\"次の文\"", StatusCodes.Status200OK)]
+    [InlineData("null", StatusCodes.Status503ServiceUnavailable)]
+    [InlineData("\"\"", StatusCodes.Status503ServiceUnavailable)]
+    [InlineData("{invalid}", StatusCodes.Status503ServiceUnavailable)]
+    public async Task Speak_StreamingValidatesFollowingSentencesAndKeepsPlayedSpeech(string next, int expectedStatus)
+    {
+        using var guard = new SpeechActivityGuard(_ => { });
+        var tts = new FakeTtsClient();
+        await using var queue = new SpeechPlaybackQueue(tts, new FakeAudioPlayer(), guard);
+        var service = new MouthApiService(queue, guard, Token);
+        var request = new SpeakRequest(Guid.NewGuid(), DateTimeOffset.UtcNow, "最初の文");
+        var context = NewStreamingContext(request, next);
+
+        await service.HandleSpeakAsync(context);
+
+        Assert.Equal(expectedStatus, context.Response.StatusCode);
+        Assert.True(guard.IsSpeaking);
+        Assert.Equal(expectedStatus == StatusCodes.Status200OK
+            ? new[] { "最初の文", "次の文" } : new[] { "最初の文" }, tts.Texts);
+        var duplicate = NewStreamingContext(request, next);
+        await service.HandleSpeakAsync(duplicate);
+        Assert.Equal(StatusCodes.Status409Conflict, duplicate.Response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Speak_StreamingRequiresAuthenticationAndBoundsTotalText()
+    {
+        using var guard = new SpeechActivityGuard(_ => { });
+        var tts = new FakeTtsClient();
+        await using var queue = new SpeechPlaybackQueue(tts, new FakeAudioPlayer(), guard);
+        var service = new MouthApiService(queue, guard, Token);
+        var request = new SpeakRequest(Guid.NewGuid(), DateTimeOffset.UtcNow, "first");
+        var unauthorized = NewStreamingContext(request, "\"second\"");
+        unauthorized.Request.Headers.Authorization = "";
+        await service.HandleSpeakAsync(unauthorized);
+        Assert.Equal(StatusCodes.Status401Unauthorized, unauthorized.Response.StatusCode);
+        Assert.Empty(tts.Texts);
+
+        var oversized = NewStreamingContext(request, JsonSerializer.Serialize(new string('x', 4096)));
+        await service.HandleSpeakAsync(oversized);
+        Assert.Equal(StatusCodes.Status503ServiceUnavailable, oversized.Response.StatusCode);
+        Assert.Equal(new[] { "first" }, tts.Texts);
+    }
+
+    private static DefaultHttpContext NewStreamingContext(SpeakRequest request, string next)
+    {
+        var context = NewContext();
+        context.Request.ContentType = "application/x-ndjson; charset=utf-8";
+        context.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(request) + "\n" + next + "\n"));
+        return context;
+    }
+
     private static SpeechPlaybackQueue CreateQueue(SpeechActivityGuard guard) =>
         new(new FakeTtsClient(), new FakeAudioPlayer(), guard);
 
@@ -284,8 +337,12 @@ public sealed class MouthApiTests
     private sealed class FakeTtsClient : ITextToSpeechClient
     {
         public VoiceSettings? Settings { get; private set; }
-        public Task<byte[]> SynthesizeAsync(string text, CancellationToken cancellationToken = default) =>
-            Task.FromResult(new byte[] { 1, 2, 3 });
+        public List<string> Texts { get; } = [];
+        public Task<byte[]> SynthesizeAsync(string text, CancellationToken cancellationToken = default)
+        {
+            Texts.Add(text);
+            return Task.FromResult(new byte[] { 1, 2, 3 });
+        }
         public Task<byte[]> SynthesizeAsync(string text, VoiceSettings? settings, CancellationToken cancellationToken = default)
         {
             Settings = settings;

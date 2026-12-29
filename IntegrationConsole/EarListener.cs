@@ -390,8 +390,9 @@ internal sealed class EarListener(
         var sentences = Channel.CreateUnbounded<string>(new UnboundedChannelOptions { SingleReader = true });
         using var monitorCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var monitor = MonitorPlaybackGuardAsync(mouth, monitorCancellation.Token);
-        var playbackTask = DrainStreamingSentencesAsync(sentences.Reader, mouth, segmentFinishedAt,
-            utterance.Id, cancellationToken);
+        var speechEndedAt = DateTimeOffset.UtcNow - Stopwatch.GetElapsedTime(segmentFinishedAt);
+        var playbackTask = mouth.SpeakStreamingAsync(utterance.Id,
+            sentences.Reader.ReadAllAsync(cancellationToken), cancellationToken);
         StreamingGenerationResult generated;
         try
         {
@@ -449,10 +450,10 @@ internal sealed class EarListener(
         }
 
         sentences.Writer.TryComplete();
-        StreamingPlaybackResult playbackResult;
+        SpeakResponse playback;
         try
         {
-            playbackResult = await playbackTask;
+            playback = await playbackTask;
         }
         catch (Exception exception) when (exception is not OperationCanceledException ||
             !cancellationToken.IsCancellationRequested)
@@ -466,13 +467,13 @@ internal sealed class EarListener(
             monitorCancellation.Cancel();
             await monitor;
         }
-        var playback = playbackResult.Playback;
         responseTimer.Stop();
+        var firstVoiceMilliseconds = Math.Max(0, (playback.FirstPlaybackStartedAt!.Value - speechEndedAt).TotalMilliseconds);
         ConsoleLog.Event(generated.Response);
         ConsoleLog.Write("response",
             $"response id {generated.Response.Id}; generation {generated.GenerationMilliseconds:F0} ms; " +
             $"first token {generated.FirstTokenMilliseconds:F0} ms; first sentence {generated.FirstSentenceMilliseconds:F0} ms; " +
-            $"first voice {playbackResult.FirstVoiceMilliseconds:F0} ms",
+            $"first voice {firstVoiceMilliseconds:F0} ms",
             ConsoleColor.Blue);
         _conversation.ResponseCompleted();
 
@@ -483,41 +484,15 @@ internal sealed class EarListener(
             voiceCaption = playback.VoiceCaption,
             styleCaption = playback.StyleCaption
         });
-        var firstVoiceMilliseconds = playbackResult.FirstVoiceMilliseconds;
         ConsoleLog.Write("mouth",
             $"synthesis {playback.SynthesisMs:F0} ms; playback {playback.PlaybackMs:F0} ms; voice {voice}; guard active; id {generated.Response.Id}",
             ConsoleColor.Magenta);
         ConsoleLog.Write("total",
-            $"speech end to playback start ~{firstVoiceMilliseconds:F0} ms " +
-            $"(recognition {recognitionMilliseconds:F0} + response {generated.FirstSentenceMilliseconds:F0} + synthesis {playback.SynthesisMs:F0}; " +
+            $"speech end to playback start {firstVoiceMilliseconds:F0} ms " +
+            $"(recognition {recognitionMilliseconds:F0}; first sentence {generated.FirstSentenceMilliseconds:F0}; " +
             $"first token {generated.FirstTokenMilliseconds:F0}; generation {generated.GenerationMilliseconds:F0})",
             ConsoleColor.White);
     }
-
-    private static async Task<StreamingPlaybackResult> DrainStreamingSentencesAsync(ChannelReader<string> sentences,
-        MouthClient mouth, long segmentFinishedAt, Guid responseId, CancellationToken cancellationToken)
-    {
-        var synthesisMilliseconds = 0.0;
-        var playbackMilliseconds = 0.0;
-        double? firstVoiceMilliseconds = null;
-        SpeakResponse? first = null;
-        await foreach (var sentence in sentences.ReadAllAsync(cancellationToken))
-        {
-            var result = await mouth.SpeakAsync(Guid.NewGuid(), DateTimeOffset.UtcNow, sentence, cancellationToken);
-            first ??= result;
-            synthesisMilliseconds += result.SynthesisMs;
-            playbackMilliseconds += result.PlaybackMs;
-            firstVoiceMilliseconds ??= Math.Max(0,
-                Stopwatch.GetElapsedTime(segmentFinishedAt).TotalMilliseconds - result.PlaybackMs);
-        }
-
-        if (first is null)
-            throw new InvalidDataException("Streaming response produced no speech.");
-        return new StreamingPlaybackResult(new SpeakResponse(responseId, synthesisMilliseconds, playbackMilliseconds,
-            first.Seed, first.VoiceCaption, first.StyleCaption), firstVoiceMilliseconds!.Value);
-    }
-
-    private sealed record StreamingPlaybackResult(SpeakResponse Playback, double FirstVoiceMilliseconds);
 
     private static string SegmentDetails(int audioSamples, int speechSamples, float? noSpeechProbability) =>
         $"duration {audioSamples / 16000.0:F2} s; speech {speechSamples / 16000.0:F2} s; " +
