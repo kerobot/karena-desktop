@@ -18,12 +18,39 @@ public static class SentenceSplitter
                 continue;
 
             var chunk = text[start..(i + 1)].Trim();
-            if (chunk.Length > 0) chunks.Add(chunk);
+            if (ContainsSpeakableText(chunk)) chunks.Add(chunk);
             start = i + 1;
         }
 
         var remainder = text[start..].Trim();
-        if (remainder.Length > 0) chunks.Add(remainder);
+        if (ContainsSpeakableText(remainder)) chunks.Add(remainder);
         return chunks;
+    }
+
+    public static bool ContainsSpeakableText(string text)
+    {
+        var inTag = false;
+        var closingTag = '\0';
+        foreach (var character in text)
+        {
+            if (inTag)
+            {
+                if (character == closingTag)
+                    inTag = false;
+                continue;
+            }
+
+            if (character is '<' or '[')
+            {
+                inTag = true;
+                closingTag = character == '<' ? '>' : ']';
+                continue;
+            }
+
+            if (char.IsLetterOrDigit(character))
+                return true;
+        }
+
+        return false;
     }
 }

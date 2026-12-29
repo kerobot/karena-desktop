@@ -17,10 +17,23 @@ public sealed class StreamingPlaybackTests
     private const string Second = "2222222222222222222！";
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Streaming_PrefetchesBeforePreviousPlaybackCompletesAndKeepsOneGuard(bool failGeneration)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task Streaming_PrefetchesBeforePreviousPlaybackCompletesAndKeepsOneGuard(bool failGeneration, bool tagged)
     {
+        var directory = Path.Combine(Path.GetTempPath(), "karena-stream-test-" + Guid.NewGuid());
+        PersonalityMemory? memory = null;
+        if (tagged)
+        {
+            _ = PersonalityMemory.Load(directory);
+            File.WriteAllText(Path.Combine(directory, "state.json"),
+                """{"intimacy":25,"experienceStage":"familiar","likes":[],"dislikes":[],"shynessInterestBalance":50,"notes":""}""");
+            memory = PersonalityMemory.Load(directory);
+        }
+        var first = tagged ? "<soft>" + First : First;
+        var second = tagged ? "<soft>" + Second : Second;
+        var style = memory?.StyleCaption ?? VoiceSettings.DefaultStyleCaption;
         using var timeout = new CancellationTokenSource(TestTimeout);
         var token = timeout.Token;
         var clock = new ManualClock();
@@ -31,9 +44,10 @@ public sealed class StreamingPlaybackTests
             guardTail: TimeSpan.FromSeconds(1), log: _ => { });
         await using var app = MouthApi.Create(queue, guard, "test-token");
         await app.StartAsync(token);
-        using var mouth = new MouthClient("test-token", log: _ => { });
+        using var mouth = new MouthClient("test-token", log: _ => { }, styleCaption: memory?.StyleCaption);
         using var brain = new StreamingBrain();
-        using var generator = new LlamaResponseGenerator("brain-test", client: new HttpClient(brain), log: _ => { });
+        using var generator = new LlamaResponseGenerator("brain-test", client: new HttpClient(brain),
+            log: _ => { }, memory: memory);
         var incoming = new Utterance { Id = Guid.NewGuid(), Direction = "ear", Text = "カレナ" };
         var sentences = Channel.CreateUnbounded<string>();
         var generation = generator.GenerateStreamingAsync(incoming,
@@ -41,7 +55,9 @@ public sealed class StreamingPlaybackTests
         var playback = mouth.SpeakStreamingAsync(incoming.Id, sentences.Reader.ReadAllAsync(token), token);
         try
         {
-            await brain.SendDeltaAsync(First, token);
+            if (tagged)
+                await brain.SendDeltaAsync("<so", token);
+            await brain.SendDeltaAsync(tagged ? "ft><flustered><unknown>" + First : First, token);
             await player.FirstStarted.Task.WaitAsync(token);
             var firstExpiry = guard.ExpiresAt;
             Assert.False(generation.IsCompleted);
@@ -49,31 +65,31 @@ public sealed class StreamingPlaybackTests
             await brain.SendDeltaAsync(Second, token);
             await tts.SecondStarted.Task.WaitAsync(token);
             Assert.False(player.ReleaseFirst.Task.IsCompleted);
-            Assert.Equal(new[] { First, Second }, tts.Texts);
+            Assert.Equal(new[] { first, second }, tts.Texts);
             Assert.Equal(1, player.PlayCount);
             Assert.False(playback.IsCompleted);
             Assert.All(tts.Settings, settings => Assert.Equal(
-                new VoiceSettings(VoiceSettings.DefaultVoiceCaption, VoiceSettings.DefaultStyleCaption,
+                new VoiceSettings(VoiceSettings.DefaultVoiceCaption, style,
                     VoiceSettings.DefaultSeed), settings));
 
             if (failGeneration)
             {
                 await brain.SendRawAsync("data: {invalid-json}\n\n", token);
                 var error = await Assert.ThrowsAsync<StreamingGenerationException>(() => generation);
-                Assert.Equal(First + Second, error.PartialText);
+                Assert.Equal(first + Second, error.PartialText);
                 await generator.GenerateAsync(new Utterance
                 {
                     Id = Guid.NewGuid(), Direction = "ear", Text = "次の会話"
                 }, token);
                 using var history = JsonDocument.Parse(brain.LastBatchRequest!);
-                Assert.Equal(First + Second,
+                Assert.Equal(first + Second,
                     history.RootElement.GetProperty("messages")[2].GetProperty("content").GetString());
             }
             else
             {
                 await brain.SendRawAsync("data: [DONE]\n\n", token);
                 await brain.CompleteAsync();
-                Assert.Equal(First + Second, (await generation).Response.Text);
+                Assert.Equal(first + Second, (await generation).Response.Text);
             }
             sentences.Writer.TryComplete();
 
@@ -116,6 +132,8 @@ public sealed class StreamingPlaybackTests
             try { await playback; }
             catch { }
             await app.StopAsync(CancellationToken.None);
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, recursive: true);
         }
     }
 

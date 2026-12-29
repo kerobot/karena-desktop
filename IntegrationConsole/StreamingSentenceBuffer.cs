@@ -1,4 +1,5 @@
 using System.Text;
+using MouthSpike;
 
 namespace IntegrationConsole;
 
@@ -25,7 +26,7 @@ public sealed class StreamingSentenceBuffer
                 continue;
 
             var sentence = _pending.ToString().Trim();
-            if (sentence.Length > 0)
+            if (SentenceSplitter.ContainsSpeakableText(sentence))
                 sentences.Add(sentence);
             _pending.Clear();
         }
@@ -37,6 +38,6 @@ public sealed class StreamingSentenceBuffer
     {
         var remainder = _pending.ToString().Trim();
         _pending.Clear();
-        return remainder.Length > 0 ? remainder : null;
+        return SentenceSplitter.ContainsSpeakableText(remainder) ? remainder : null;
     }
 }

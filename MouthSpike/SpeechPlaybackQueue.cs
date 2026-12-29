@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.Json;
 using System.Threading.Channels;
 
 namespace MouthSpike;
@@ -11,6 +12,7 @@ public sealed class SpeechPlaybackQueue : IAsyncDisposable
     private readonly TimeSpan _guardTail;
     private readonly Action<string> _log;
     private readonly bool _sentenceStreaming;
+    private readonly bool _tagCarryover;
     private readonly Channel<QueuedSpeech> _queue = Channel.CreateUnbounded<QueuedSpeech>(
         new UnboundedChannelOptions { SingleReader = true, SingleWriter = false });
     private readonly Task _worker;
@@ -22,13 +24,15 @@ public sealed class SpeechPlaybackQueue : IAsyncDisposable
         SpeechActivityGuard guard,
         TimeSpan? guardTail = null,
         Action<string>? log = null,
-        bool sentenceStreaming = true)
+        bool sentenceStreaming = true,
+        bool tagCarryover = true)
     {
         _ttsClient = ttsClient ?? throw new ArgumentNullException(nameof(ttsClient));
         _audioPlayer = audioPlayer ?? throw new ArgumentNullException(nameof(audioPlayer));
         _guard = guard ?? throw new ArgumentNullException(nameof(guard));
         _log = log ?? Console.WriteLine;
         _sentenceStreaming = sentenceStreaming;
+        _tagCarryover = tagCarryover;
         _guardTail = guardTail ?? TimeSpan.FromMilliseconds(1500);
         if (_guardTail < TimeSpan.Zero)
         {
@@ -105,10 +109,12 @@ public sealed class SpeechPlaybackQueue : IAsyncDisposable
             {
                 await using var chunks = speech.Chunks.GetAsyncEnumerator(speech.CancellationToken);
                 var settings = _ttsClient.ResolveVoiceSettings(speech.VoiceSettings);
+                var tagCarryover = _tagCarryover ? new SentenceTagCarryover() : null;
                 Log(speech, $"chunks: {speech.ChunkCount?.ToString() ?? "streaming"}");
-                if (!await chunks.MoveNextAsync().ConfigureAwait(false))
+                if (!await MoveNextSpeakableAsync(chunks).ConfigureAwait(false))
                     throw new InvalidDataException("The speech stream was empty.");
-                var first = await SynthesizeChunkAsync(speech, settings, chunks.Current, 0).ConfigureAwait(false);
+                var first = await SynthesizeChunkAsync(speech, settings,
+                    tagCarryover?.Apply(chunks.Current) ?? chunks.Current, 0).ConfigureAwait(false);
                 var synthesisMilliseconds = first.Milliseconds;
                 var playbackMilliseconds = 0.0;
                 var current = first.Speech;
@@ -150,8 +156,9 @@ public sealed class SpeechPlaybackQueue : IAsyncDisposable
                     }
 
                     async Task<(SynthesizedSpeech Speech, double Milliseconds)?> PrefetchAsync(int index) =>
-                        await chunks.MoveNextAsync().ConfigureAwait(false)
-                            ? await SynthesizeChunkAsync(speech, settings, chunks.Current, index).ConfigureAwait(false)
+                        await MoveNextSpeakableAsync(chunks).ConfigureAwait(false)
+                            ? await SynthesizeChunkAsync(speech, settings,
+                                tagCarryover?.Apply(chunks.Current) ?? chunks.Current, index).ConfigureAwait(false)
                             : null;
                 }
                 finally
@@ -177,6 +184,14 @@ public sealed class SpeechPlaybackQueue : IAsyncDisposable
         }
     }
 
+    private static async Task<bool> MoveNextSpeakableAsync(IAsyncEnumerator<string> chunks)
+    {
+        while (await chunks.MoveNextAsync().ConfigureAwait(false))
+            if (SentenceSplitter.ContainsSpeakableText(chunks.Current))
+                return true;
+        return false;
+    }
+
     private async Task<(SynthesizedSpeech Speech, double Milliseconds)> SynthesizeChunkAsync(
         QueuedSpeech speech, VoiceSettings settings, string text, int index)
     {
@@ -184,6 +199,7 @@ public sealed class SpeechPlaybackQueue : IAsyncDisposable
         var synthesis = Stopwatch.StartNew();
         var result = await _ttsClient.SynthesizeWithVoiceAsync(text, settings, speech.CancellationToken).ConfigureAwait(false);
         synthesis.Stop();
+        Log(speech, $"synthesis input {JsonSerializer.Serialize(new { text, styleCaption = result.VoiceSettings.StyleCaption })}");
         Log(speech, $"synthesis completed in {synthesis.Elapsed.TotalMilliseconds:F0} ms; chunk {index + 1}; characters {text.Length}");
         return (result, synthesis.Elapsed.TotalMilliseconds);
     }
