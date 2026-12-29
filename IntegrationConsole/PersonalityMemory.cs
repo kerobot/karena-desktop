@@ -30,6 +30,7 @@ public sealed class PersonalityMemory
 
     public bool IsEnabled { get; }
     public string CurrentHumidityLevel => CurrentHumidity.Name;
+    public int CurrentHumidityIndex => _humidityLevels.IndexOf(CurrentHumidity);
     public int CurrentHumidityStrength => CurrentHumidity.MaximumTagStrength;
     public int CurrentSceneStrength => _sceneStrength;
     public string? StyleCaption => IsEnabled ? CurrentHumidity.StyleCaption : null;
