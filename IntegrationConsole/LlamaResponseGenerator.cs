@@ -207,12 +207,6 @@ public sealed class LlamaResponseGenerator : IStreamingResponseGenerator, IDispo
                         }
                     }, cancellationToken);
 
-                    var remainder = sentenceBuffer.Complete();
-                    if (remainder is not null)
-                    {
-                        firstSentenceMilliseconds ??= timer.Elapsed.TotalMilliseconds;
-                        await onSentence(remainder, cancellationToken);
-                    }
                     if (tagFilter is not null)
                     {
                         var trailing = tagFilter.Complete();
@@ -220,11 +214,17 @@ public sealed class LlamaResponseGenerator : IStreamingResponseGenerator, IDispo
                         if (trailing.Length > 0)
                         {
                             foreach (var sentence in sentenceBuffer.Append(trailing))
+                            {
+                                firstSentenceMilliseconds ??= timer.Elapsed.TotalMilliseconds;
                                 await onSentence(sentence, cancellationToken);
-                            var finalRemainder = sentenceBuffer.Complete();
-                            if (finalRemainder is not null)
-                                await onSentence(finalRemainder, cancellationToken);
+                            }
                         }
+                    }
+                    var remainder = sentenceBuffer.Complete();
+                    if (remainder is not null)
+                    {
+                        firstSentenceMilliseconds ??= timer.Elapsed.TotalMilliseconds;
+                        await onSentence(remainder, cancellationToken);
                     }
                     if (string.IsNullOrWhiteSpace(generated.ToString()))
                         throw new InvalidDataException("The LLM returned no usable response content.");
@@ -477,7 +477,7 @@ public sealed class LlamaResponseGenerator : IStreamingResponseGenerator, IDispo
         }
     }
 
-    private string SystemPrompt => _memory?.SystemPrompt ?? Persona;
+    private string SystemPrompt => _memory is { IsEnabled: true } ? _memory.SystemPrompt : Persona;
 
     private string Sanitize(string text)
     {

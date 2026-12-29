@@ -36,6 +36,8 @@ llama-server -m <モデルパス> -dev Vulkan0 -ngl 99 -c 8192 --parallel 1 -ctk
 
 プロセス終了時に脳が会話を要約し、逐語録ではなく事実・約束・関係性の変化を `summaries.jsonl` に追記します。起動時は既定で直近3件を人格プロンプトへ追加します。`INTEGRATION_MEMORY_SUMMARY_COUNT` で0～20件に変更できます。要約生成に失敗しても会話は継続し、失敗をログに残します。関係性の状態更新は要約と同時に行い、親密度と恥ずかしさ・興味は一回につき最大1、経験段階は一段階までの変化に制限します。
 
+`--bridge` モードでも手動編集した状態に応じた style-caption を使いますが、会話要約は直接 LLM を使う通常モードの終了時のみ生成します。
+
 `state.json` の親密度に応じて `humidity.json` の style-caption とタグ強度上限を選びます。応答タグは同ファイル内の `tagStrengths` の許可リストと上限で検証し、許可されないタグは読み上げ前に除去します。固定モードの参照音声・voice-caption・seed `371262051296519782` は変わらず、style-caption のみ切り替わります。`INTEGRATION_MEMORY=0`（または `false`）で従来の人格・声・応答タグ処理に戻せます。保存場所は `INTEGRATION_MEMORY_DIR` で変更できます。
 
 「見て」「見てください」などの明示的な依頼時のみ EyeSpike から一枚取得して LLM に送ります。カメラ ON、`EYE_SPIKE_TOKEN`、画像入力に対応したモデルと対応する multimodal projector（llama-server の `--mmproj`）が必要です。対応物の出どころ・ライセンス・ハッシュと追加 VRAM を使用前に確認してください。OFF、未設定、非対応や画像を含めたコンテキスト超過時は応答に失敗し、画像をファイルや履歴に保存しません。自然言語の完全な意図判定ではなく、上記の言い回しを認識する簡易判定です。

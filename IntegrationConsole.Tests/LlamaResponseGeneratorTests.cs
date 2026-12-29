@@ -216,7 +216,7 @@ public sealed class LlamaResponseGeneratorTests
                     notes = "次は一緒に飲む"
                 }
             });
-            handler.ChatResponses.Enqueue(Completion(summaryPayload));
+            handler.ChatResponses.Enqueue(Completion("要約結果です:\n```json\n" + summaryPayload + "\n```\n以上です。"));
             using var generator = new LlamaResponseGenerator("llm-test", client: new HttpClient(handler),
                 memory: memory);
 
@@ -266,6 +266,32 @@ public sealed class LlamaResponseGeneratorTests
             Assert.Equal(first.Text,
                 request.RootElement.GetProperty("messages")[2].GetProperty("content").GetString());
             Assert.DoesNotContain("<unknown>", request.RootElement.GetProperty("messages").ToString());
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task DisabledMemoryUsesTheOriginalBuiltInPersona()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "karena-memory-test-" + Guid.NewGuid());
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var memory = PersonalityMemory.Load(directory, enabled: false);
+            var handler = new FakeServer();
+            using var generator = new LlamaResponseGenerator("llm-test", client: new HttpClient(handler),
+                memory: memory);
+
+            await generator.GenerateAsync(Incoming("こんにちは"), CancellationToken.None);
+
+            using var request = JsonDocument.Parse(
+                handler.Requests.Single(item => item.Path == "/v1/chat/completions").Body);
+            Assert.Equal(
+                "あなたはデスクトップに住むカレナ。太陽のように元気いっぱいでしっかり者。知識豊富でオタク文化やネットミームにも詳しく、けろのことが大好き。音声で聞きやすい自然な日本語で、短く1〜3文で答えて。",
+                request.RootElement.GetProperty("messages")[0].GetProperty("content").GetString());
         }
         finally
         {

@@ -53,6 +53,13 @@ public sealed class PersonalityMemoryTests
             Assert.Equal("<bright>こんにちは照れ謎", filtered);
             Assert.Equal(new[] { "<bright>" }, usedTags);
 
+            var streamingFilter = normal.CreateTagFilter();
+            filtered = streamingFilter.Append("数字は3<5、") +
+                streamingFilter.Append("<bri") +
+                streamingFilter.Append("ght>明るい</bright>、未完<unfinished") +
+                streamingFilter.Complete();
+            Assert.Equal("数字は3<5、<bright>明るい、未完<unfinished", filtered);
+
             File.WriteAllText(Path.Combine(directory, "state.json"),
                 """{"intimacy":80,"experienceStage":"bonded","likes":[],"dislikes":[],"shynessInterestBalance":50,"notes":""}""");
             var maximum = PersonalityMemory.Load(directory);
@@ -62,6 +69,39 @@ public sealed class PersonalityMemoryTests
             Assert.Contains("親密で柔らかく", maximum.StyleCaption);
             Assert.Equal("<flustered>照れ", filtered);
             Assert.Equal(new[] { "<flustered>" }, usedTags);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task UnchangedRelationshipStateIsNotRewrittenAsAnUpdate()
+    {
+        var directory = CreateDirectory();
+        try
+        {
+            var logs = new List<string>();
+            var memory = PersonalityMemory.Load(directory, log: logs.Add);
+            logs.Clear();
+            var response = JsonSerializer.Serialize(new
+            {
+                summary = "穏やかに話した。",
+                state = new
+                {
+                    intimacy = 0,
+                    experienceStage = "new",
+                    likes = Array.Empty<string>(),
+                    dislikes = Array.Empty<string>(),
+                    shynessInterestBalance = 50,
+                    notes = ""
+                }
+            });
+
+            await memory.SaveConversationAsync((_, _) => Task.FromResult(response), CancellationToken.None);
+
+            Assert.DoesNotContain(logs, message => message.Contains("Relationship state updated"));
         }
         finally
         {

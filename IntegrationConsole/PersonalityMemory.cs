@@ -107,7 +107,7 @@ public sealed class PersonalityMemory
         try
         {
             var json = await summarize(BuildSummaryRequest(), cancellationToken);
-            using var document = JsonDocument.Parse(json);
+            using var document = ParseSummaryDocument(json);
             var root = document.RootElement;
             var summary = ReadBoundedString(root, "summary", 4000);
             if (string.IsNullOrWhiteSpace(summary))
@@ -116,7 +116,7 @@ public sealed class PersonalityMemory
             var entry = new MemorySummary(DateTimeOffset.Now, summary.Trim());
             await File.AppendAllTextAsync(Path.Combine(_directory, "summaries.jsonl"),
                 JsonSerializer.Serialize(entry, JsonOptions) + Environment.NewLine, Encoding.UTF8, cancellationToken);
-            if (nextState != _state)
+            if (!StateEquals(nextState, _state))
             {
                 var previous = _state;
                 await WriteJsonAsync(Path.Combine(_directory, "state.json"), nextState, cancellationToken);
@@ -161,7 +161,7 @@ public sealed class PersonalityMemory
         "これまでの会話を日本語で短く要約し、逐語録ではなく事実・約束・感情や関係性の変化を記録してください。" +
         "JSONのみで {\"summary\":\"...\",\"state\":{\"intimacy\":数値,\"experienceStage\":\"new|familiar|close|bonded\"," +
         "\"likes\":[\"...\"],\"dislikes\":[\"...\"],\"shynessInterestBalance\":数値,\"notes\":\"...\"}} を返してください。" +
-        "親密度と恥ずかしさ・興味の値は現在値から最大1だけ変えてください。経験段階は一度に一段階までです。" +
+        "親密度と恥ずかしさ・興味の値は現在値から上下それぞれ最大1だけ変えてください。経験段階は一度に一段階までです。" +
         "根拠がなければ現在値を維持してください。";
 
     private int GetMaximumTagStrength() => CurrentHumidity.MaximumTagStrength;
@@ -266,12 +266,12 @@ public sealed class PersonalityMemory
         var stage = ReadBoundedString(state, "experienceStage", 20) ?? previous.ExperienceStage;
         var previousStage = Array.IndexOf(RelationshipStages, previous.ExperienceStage);
         var nextStage = Array.IndexOf(RelationshipStages, stage);
-        if (nextStage < 0 || nextStage > previousStage + 1)
+        if (nextStage < previousStage - 1 || nextStage > previousStage + 1)
             stage = previous.ExperienceStage;
         var intimacy = ReadInteger(state, "intimacy", previous.Intimacy);
         var balance = ReadInteger(state, "shynessInterestBalance", previous.ShynessInterestBalance);
         return NormalizeState(new RelationshipState(
-            Math.Clamp(intimacy, previous.Intimacy, previous.Intimacy + 1),
+            Math.Clamp(intimacy, previous.Intimacy - 1, previous.Intimacy + 1),
             stage,
             MergeList(previous.Likes, ReadStringList(state, "likes")),
             MergeList(previous.Dislikes, ReadStringList(state, "dislikes")),
@@ -280,6 +280,52 @@ public sealed class PersonalityMemory
     }
 
     private static string[] RelationshipStages { get; } = ["new", "familiar", "close", "bonded"];
+
+    private static bool StateEquals(RelationshipState left, RelationshipState right) =>
+        left.Intimacy == right.Intimacy &&
+        left.ExperienceStage == right.ExperienceStage &&
+        left.Likes.SequenceEqual(right.Likes, StringComparer.Ordinal) &&
+        left.Dislikes.SequenceEqual(right.Dislikes, StringComparer.Ordinal) &&
+        left.ShynessInterestBalance == right.ShynessInterestBalance &&
+        left.Notes == right.Notes;
+
+    private static JsonDocument ParseSummaryDocument(string response)
+    {
+        try
+        {
+            return JsonDocument.Parse(response);
+        }
+        catch (JsonException)
+        {
+            var start = response.IndexOf('{');
+            if (start < 0)
+                throw;
+            var depth = 0;
+            var inString = false;
+            var escaped = false;
+            for (var index = start; index < response.Length; index++)
+            {
+                var character = response[index];
+                if (inString)
+                {
+                    if (escaped)
+                        escaped = false;
+                    else if (character == '\\')
+                        escaped = true;
+                    else if (character == '"')
+                        inString = false;
+                    continue;
+                }
+                if (character == '"')
+                    inString = true;
+                else if (character == '{')
+                    depth++;
+                else if (character == '}' && --depth == 0)
+                    return JsonDocument.Parse(response[start..(index + 1)]);
+            }
+            throw new JsonException("Summary response did not contain a complete JSON object.");
+        }
+    }
 
     private static string? ReadBoundedString(JsonElement element, string property, int maximumLength)
     {
@@ -347,6 +393,7 @@ public sealed class ResponseTagFilter
     private readonly List<string> _usedTags = [];
     private readonly StringBuilder _candidate = new();
     private char _closing;
+    private char _opening;
 
     internal ResponseTagFilter(IReadOnlyDictionary<string, int> allowedTags, int maximumStrength)
     {
@@ -363,11 +410,17 @@ public sealed class ResponseTagFilter
         {
             if (_candidate.Length > 0)
             {
+                if (_candidate.Length == 1 && !IsTagStart(character, _opening))
+                {
+                    output.Append(_candidate).Append(character);
+                    ClearCandidate();
+                    continue;
+                }
                 _candidate.Append(character);
                 if (_candidate.Length > 80)
                 {
-                    _candidate.Clear();
-                    _closing = '\0';
+                    output.Append(_candidate);
+                    ClearCandidate();
                 }
                 else if (character == _closing)
                 {
@@ -377,8 +430,7 @@ public sealed class ResponseTagFilter
                         output.Append(tag);
                         _usedTags.Add(tag);
                     }
-                    _candidate.Clear();
-                    _closing = '\0';
+                    ClearCandidate();
                 }
                 continue;
             }
@@ -386,6 +438,7 @@ public sealed class ResponseTagFilter
             {
                 _candidate.Append(character);
                 _closing = character == '<' ? '>' : ']';
+                _opening = character;
             }
             else
                 output.Append(character);
@@ -395,8 +448,22 @@ public sealed class ResponseTagFilter
 
     public string Complete()
     {
+        var remainder = _candidate.ToString();
         _candidate.Clear();
         _closing = '\0';
-        return "";
+        _opening = '\0';
+        return remainder;
+    }
+
+    private static bool IsTagStart(char character, char opening) =>
+        opening == '<'
+            ? character == '/' || character is >= 'A' and <= 'Z' or >= 'a' and <= 'z'
+            : character is >= 'A' and <= 'Z' or >= 'a' and <= 'z';
+
+    private void ClearCandidate()
+    {
+        _candidate.Clear();
+        _closing = '\0';
+        _opening = '\0';
     }
 }
