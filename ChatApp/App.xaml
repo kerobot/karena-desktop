@@ -4,6 +4,6 @@
              StartupUri="MainWindow.xaml">
     <Application.Resources>
         <SolidColorBrush x:Key="Ink" Color="#FF322D38" />
-        <SolidColorBrush x:Key="Accent" Color="#FFB45D74" />
+        <SolidColorBrush x:Key="Accent" Color="#FFE78336" />
     </Application.Resources>
 </Application>

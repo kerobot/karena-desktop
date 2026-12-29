@@ -154,6 +154,7 @@ public partial class MainWindow : Window
         if (!TryCreateRequest(HttpMethod.Get, "status", out var request))
         {
             StatusText.Text = _token is null ? "EAR_SPIKE_API_TOKEN を設定してください。" : "接続待ち";
+            AudioStatusText.Text = "音声入力 接続待ち";
             return;
         }
         try
@@ -167,6 +168,7 @@ public partial class MainWindow : Window
             AffinityText.Text = status.Intimacy.ToString();
             HumidityText.Text = status.HumidityLevel;
             StatusText.Text = status.IsSpeaking ? "カレナが話しています" : "接続中";
+            AudioStatusText.Text = status.IsSpeaking ? "🔊 カレナが発話中" : "🎙 聞き取り中";
             _expression = status.Expression;
             UpdateCharacter();
             UpdateMouth(status.IsSpeaking);
@@ -174,6 +176,7 @@ public partial class MainWindow : Window
         catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException)
         {
             StatusText.Text = "IntegrationConsole に接続中…";
+            AudioStatusText.Text = "音声入力 接続待ち";
         }
     }
 
