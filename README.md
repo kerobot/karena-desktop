@@ -54,6 +54,8 @@ CLIと口APIサーバーは同じ `IrodoriTtsClient` を使用し、統合コン
 
 既定では文章を句読点・改行で分割し、短い文は約20文字以上になるまで結合します。最初のチャンクから再生し、次のチャンクを一つだけ先行合成します。全チャンクで同じ声の条件を使い、発話中のガードはチャンク間も維持します。途中の合成に失敗した場合は残りを再生せず、口APIはエラーを返します。ログにはチャンク数・文字数・合成時間と受付から最初の再生開始までの時間を表示します。従来の全文合成に戻すには `MOUTH_SPIKE_SENTENCE_STREAMING=0` を指定します。
 
+文頭の話し方タグは後続チャンクにも引き継ぎ、短いチャンクでは追加するタグを抑えます。息やため息などの区切りタグは複製しません。合成に送る各チャンクのテキストと style-caption は口のログに出るため、秘密情報を含めないでください。`MOUTH_SPIKE_TAG_CARRYOVER=0` で引き継ぎを無効にできます。
+
 `IRODORI_TTS_API_MODE` は全入口共通の経路設定です。未指定時は従来どおり Rust/native (`rust` または旧名 `native`) を使い、公式 Irodori-TTS-Server には `official`（旧名 `openai-compatible`）を指定します。Rust の既定接続先は `http://127.0.0.1:9880/`、公式の既定接続先は `http://127.0.0.1:8088/` です。公式経路の既定 model / voice は `irodori-tts` / `karena` で、サーバー側に `voices/karena.wav` を置きます。公式サーバーは `IRODORI_TTS_TOKEN` と同じキーで認証し、127.0.0.1 のみにバインドしてください。公式経路の設定例は次のとおりです（token はシークレット管理から設定します）。
 
 ```powershell
@@ -109,6 +111,7 @@ Invoke-WebRequest "http://127.0.0.1:9880/v1/irodori/synthesize" -Method Post `
 | --- | --- | --- | --- |
 | `MOUTH_GUARD_TAIL_MS` | MouthSpike | `1500` | 0～60000 ミリ秒。実際の再生終了後もガードを維持する時間。 |
 | `MOUTH_SPIKE_SENTENCE_STREAMING` | MouthSpike | `1` | `1`: 文単位で先読み再生、`0`: 全文合成。 |
+| `MOUTH_SPIKE_TAG_CARRYOVER` | MouthSpike | `1` | `0`: 文頭タグの後続チャンクへの引き継ぎを無効化。 |
 | `INTEGRATION_BRAIN_STREAMING` | IntegrationConsole | `1` | `0` または `false` で脳のトークンストリーミングを無効化し、全文生成後に口へ渡す。 |
 | `INTEGRATION_HISTORY_COMPRESSION` | IntegrationConsole | `1` | `0` または `false` で短期会話履歴の非同期要約圧縮を無効化。 |
 | `INTEGRATION_HISTORY_COMPRESSION_TOKENS` | IntegrationConsole | `3000` | 1～8192。システムプロンプトを含む履歴トークン数がこの値を超えると古い会話を圧縮。 |

@@ -31,6 +31,13 @@ if (sentenceStreamingSetting is not (null or "" or "0" or "1"))
     return 2;
 }
 var sentenceStreaming = sentenceStreamingSetting != "0";
+var tagCarryoverSetting = Environment.GetEnvironmentVariable("MOUTH_SPIKE_TAG_CARRYOVER");
+if (tagCarryoverSetting is not (null or "" or "0" or "1"))
+{
+    Console.Error.WriteLine("MOUTH_SPIKE_TAG_CARRYOVER must be 0 or 1.");
+    return 2;
+}
+var tagCarryover = tagCarryoverSetting != "0";
 
 if (args is ["--serve"])
 {
@@ -72,7 +79,7 @@ if (args is ["--serve"])
     serveTtsClient.LogConfiguration();
     await using var serveQueue = new SpeechPlaybackQueue(serveTtsClient, new NAudioWavePlayer(), serveGuard,
         guardTail, message => Console.Error.WriteLine($"{DateTimeOffset.Now:HH:mm:ss.fff zzz} [mouth] {message}"),
-        sentenceStreaming);
+        sentenceStreaming, tagCarryover);
     await using var app = MouthApi.Create(serveQueue, serveGuard, apiToken);
     Console.Error.WriteLine("Mouth API listening on 127.0.0.1:9878.");
     await app.RunAsync();
@@ -108,7 +115,7 @@ var ttsClient = new IrodoriTtsClient(
     referenceAudio: referenceAudio);
 ttsClient.LogConfiguration();
 await using var queue = new SpeechPlaybackQueue(ttsClient, new NAudioWavePlayer(), guard,
-    sentenceStreaming: sentenceStreaming);
+    sentenceStreaming: sentenceStreaming, tagCarryover: tagCarryover);
 foreach (var text in options.Texts)
 {
     await queue.EnqueueAsync(text);

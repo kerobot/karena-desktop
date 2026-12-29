@@ -71,6 +71,64 @@ public sealed class SpeechPlaybackQueueTests
         Assert.Equal(1, player.PlayCount);
     }
 
+    [Theory]
+    [InlineData(true, "<soft><shy>2222222222222222222！", "<soft>短い")]
+    [InlineData(false, "2222222222222222222！", "短い")]
+    public async Task Carryover_AppliesOnlyToLaterChunksAndCanBeDisabled(
+        bool enabled, string second, string third)
+    {
+        var tts = new FakeTtsClient();
+        var player = new BlockingAudioPlayer();
+        player.ReleaseFirstPlay.TrySetResult();
+        using var guard = new SpeechActivityGuard(_ => { });
+        var logs = new List<string>();
+        await using var queue = new SpeechPlaybackQueue(tts, player, guard, log: logs.Add,
+            tagCarryover: enabled);
+        const string first = "<soft><shy>1111111111111111111。";
+        await queue.EnqueueAsync(first + "2222222222222222222！短い");
+        Assert.Equal(new[] { first, second, third }, tts.Synthesized);
+        Assert.Contains(logs, line => line.Contains("synthesis input") && line.Contains("styleCaption"));
+
+        await queue.EnqueueAsync("普段の会話です。");
+        Assert.Equal("普段の会話です。", tts.Synthesized.Last());
+    }
+
+    [Fact]
+    public async Task Carryover_PreservesDelimitersAndWhisperRanges()
+    {
+        var tts = new FakeTtsClient();
+        var player = new BlockingAudioPlayer();
+        player.ReleaseFirstPlay.TrySetResult();
+        using var guard = new SpeechActivityGuard(_ => { });
+        await using var queue = new SpeechPlaybackQueue(tts, player, guard, log: _ => { });
+        await queue.EnqueueAsync("<whisper>1111111111111111111。</whisper><breath>2222222222222222222！<shy>3333333333333333333？");
+
+        Assert.Equal(new[]
+        {
+            "<whisper>1111111111111111111。",
+            "<whisper></whisper><breath>2222222222222222222！",
+            "<shy>3333333333333333333？"
+        }, tts.Synthesized);
+    }
+
+    [Fact]
+    public async Task Carryover_ReusesObservedWhisperClosingTag()
+    {
+        var tts = new FakeTtsClient();
+        var player = new BlockingAudioPlayer();
+        player.ReleaseFirstPlay.TrySetResult();
+        using var guard = new SpeechActivityGuard(_ => { });
+        await using var queue = new SpeechPlaybackQueue(tts, player, guard, log: _ => { });
+        await queue.EnqueueAsync("<whisper>1111111111111111111</whisper>。2222222222222222222！短い");
+
+        Assert.Equal(new[]
+        {
+            "<whisper>1111111111111111111</whisper>。",
+            "<whisper>2222222222222222222！</whisper>",
+            "<whisper>短い</whisper>"
+        }, tts.Synthesized);
+    }
+
     [Fact]
     public async Task LiveStream_KeepsGuardWhileWaitingForLaterSentence()
     {
