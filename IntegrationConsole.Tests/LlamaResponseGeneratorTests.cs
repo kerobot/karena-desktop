@@ -302,29 +302,44 @@ public sealed class LlamaResponseGeneratorTests
     [Fact]
     public async Task CompressesOldTurnsAndRetainsConfiguredRecentTurns()
     {
-            var handler = new FakeServer { TokenCount = 100, CompressionResponse = Completion("古い会話の要約") };
-            var logs = new List<string>();
-            using var generator = new LlamaResponseGenerator("llm-test", client: new HttpClient(handler), log: logs.Add,
-                historyCompressionThreshold: 50, historyRecentTurns: 1);
+        var handler = new FakeServer { TokenCount = 100, CompressionResponse = Completion("古い会話の要約") };
+        var logs = new List<string>();
+        using var generator = new LlamaResponseGenerator("llm-test", client: new HttpClient(handler), log: logs.Add,
+            historyCompressionThreshold: 50, historyRecentTurns: 1);
 
-            await generator.GenerateAsync(Incoming("昔の約束"), CancellationToken.None);
-            await generator.GenerateAsync(Incoming("最近の話題"), CancellationToken.None);
-            await generator.CompleteConversationAsync(CancellationToken.None);
-            await generator.GenerateAsync(Incoming("続けて"), CancellationToken.None);
+        await generator.GenerateAsync(Incoming("昔の約束"), CancellationToken.None);
+        await generator.GenerateAsync(Incoming("最近の話題"), CancellationToken.None);
+        await generator.CompleteConversationAsync(CancellationToken.None);
+        await generator.GenerateAsync(Incoming("続けて"), CancellationToken.None);
 
-            using var request = JsonDocument.Parse(handler.Requests.Last(item => item.Path == "/v1/chat/completions").Body);
-            var messages = request.RootElement.GetProperty("messages");
-            Assert.Equal(5, messages.GetArrayLength());
-            Assert.StartsWith("これまでの会話の要約：", messages[1].GetProperty("content").GetString());
-            Assert.Contains("古い会話の要約", messages[1].GetProperty("content").GetString());
-            Assert.Equal("最近の話題", messages[2].GetProperty("content").GetString());
-            Assert.Equal("続けて", messages[4].GetProperty("content").GetString());
-            Assert.Contains(logs, message => message.Contains("History compressed: 100 -> 100 tokens") &&
-                message.Contains("古い会話の要約"));
-            var compressionRequest = handler.Requests.First(item =>
-                item.Path == "/v1/chat/completions" && IsCompressionRequest(item.Body));
-            Assert.Contains("昔の約束", GetMessageTexts(compressionRequest.Body));
-            Assert.DoesNotContain("最近の話題", GetMessageTexts(compressionRequest.Body));
+        using var request = JsonDocument.Parse(handler.Requests.Last(item => item.Path == "/v1/chat/completions").Body);
+        var messages = request.RootElement.GetProperty("messages");
+        Assert.Equal(5, messages.GetArrayLength());
+        Assert.StartsWith("これまでの会話の要約：", messages[1].GetProperty("content").GetString());
+        Assert.Contains("古い会話の要約", messages[1].GetProperty("content").GetString());
+        Assert.Equal("最近の話題", messages[2].GetProperty("content").GetString());
+        Assert.Equal("続けて", messages[4].GetProperty("content").GetString());
+        Assert.Contains(logs, message => message.Contains("History compressed: 100 -> 100 tokens") &&
+            message.Contains("古い会話の要約"));
+        var compressionRequest = handler.Requests.First(item =>
+            item.Path == "/v1/chat/completions" && IsCompressionRequest(item.Body));
+        Assert.Contains("昔の約束", GetMessageTexts(compressionRequest.Body));
+        Assert.DoesNotContain("最近の話題", GetMessageTexts(compressionRequest.Body));
+    }
+
+    [Fact]
+    public async Task DoesNotCompressAtOrBelowTheConfiguredThreshold()
+    {
+        var handler = new FakeServer { TokenCount = 50 };
+        using var generator = new LlamaResponseGenerator("llm-test", client: new HttpClient(handler),
+            historyCompressionThreshold: 50, historyRecentTurns: 1);
+
+        await generator.GenerateAsync(Incoming("一つ目"), CancellationToken.None);
+        await generator.GenerateAsync(Incoming("二つ目"), CancellationToken.None);
+        await generator.CompleteConversationAsync(CancellationToken.None);
+
+        Assert.DoesNotContain(handler.Requests, item =>
+            item.Path == "/v1/chat/completions" && IsCompressionRequest(item.Body));
     }
 
     [Fact]
@@ -359,43 +374,43 @@ public sealed class LlamaResponseGeneratorTests
     [Fact]
     public async Task CompressionFailureFallsBackToRecentRawTurns()
     {
-            var handler = new FakeServer { TokenCount = 100, FailCompression = true };
-            var logs = new List<string>();
-            using var generator = new LlamaResponseGenerator("llm-test", client: new HttpClient(handler), log: logs.Add,
-                historyCompressionThreshold: 50, historyRecentTurns: 1);
+        var handler = new FakeServer { TokenCount = 100, FailCompression = true };
+        var logs = new List<string>();
+        using var generator = new LlamaResponseGenerator("llm-test", client: new HttpClient(handler), log: logs.Add,
+            historyCompressionThreshold: 50, historyRecentTurns: 1);
 
-            await generator.GenerateAsync(Incoming("古い会話"), CancellationToken.None);
-            await generator.GenerateAsync(Incoming("直近会話"), CancellationToken.None);
-            await generator.CompleteConversationAsync(CancellationToken.None);
-            await generator.GenerateAsync(Incoming("次の会話"), CancellationToken.None);
+        await generator.GenerateAsync(Incoming("古い会話"), CancellationToken.None);
+        await generator.GenerateAsync(Incoming("直近会話"), CancellationToken.None);
+        await generator.CompleteConversationAsync(CancellationToken.None);
+        await generator.GenerateAsync(Incoming("次の会話"), CancellationToken.None);
 
-            using var request = JsonDocument.Parse(handler.Requests.Last(item => item.Path == "/v1/chat/completions").Body);
-            var messages = request.RootElement.GetProperty("messages");
-            Assert.Equal(4, messages.GetArrayLength());
-            Assert.Equal("直近会話", messages[1].GetProperty("content").GetString());
-            Assert.Equal("次の会話", messages[3].GetProperty("content").GetString());
-            Assert.DoesNotContain("古い会話", request.RootElement.ToString());
-            Assert.Contains(logs, message => message.Contains("History compression failed"));
+        using var request = JsonDocument.Parse(handler.Requests.Last(item => item.Path == "/v1/chat/completions").Body);
+        var messages = request.RootElement.GetProperty("messages");
+        Assert.Equal(4, messages.GetArrayLength());
+        Assert.Equal("直近会話", messages[1].GetProperty("content").GetString());
+        Assert.Equal("次の会話", messages[3].GetProperty("content").GetString());
+        Assert.DoesNotContain("古い会話", GetMessageTexts(messages.ToString()));
+        Assert.Contains(logs, message => message.Contains("History compression failed"));
     }
 
     [Fact]
     public async Task DisabledCompressionKeepsLegacyUncompressedHistory()
     {
-            var handler = new FakeServer { TokenCount = 100 };
-            using var generator = new LlamaResponseGenerator("llm-test", client: new HttpClient(handler),
-                historyCompressionEnabled: false, historyCompressionThreshold: 50, historyRecentTurns: 1);
+        var handler = new FakeServer { TokenCount = 100 };
+        using var generator = new LlamaResponseGenerator("llm-test", client: new HttpClient(handler),
+            historyCompressionEnabled: false, historyCompressionThreshold: 50, historyRecentTurns: 1);
 
-            await generator.GenerateAsync(Incoming("一番目"), CancellationToken.None);
-            await generator.GenerateAsync(Incoming("二番目"), CancellationToken.None);
-            await generator.CompleteConversationAsync(CancellationToken.None);
-            await generator.GenerateAsync(Incoming("三番目"), CancellationToken.None);
+        await generator.GenerateAsync(Incoming("一番目"), CancellationToken.None);
+        await generator.GenerateAsync(Incoming("二番目"), CancellationToken.None);
+        await generator.CompleteConversationAsync(CancellationToken.None);
+        await generator.GenerateAsync(Incoming("三番目"), CancellationToken.None);
 
-            using var request = JsonDocument.Parse(handler.Requests.Last(item => item.Path == "/v1/chat/completions").Body);
-            var messages = request.RootElement.GetProperty("messages");
-            Assert.Equal(6, messages.GetArrayLength());
-            Assert.Contains("一番目", GetMessageTexts(messages.ToString()));
-            Assert.DoesNotContain(handler.Requests, item =>
-                item.Path == "/v1/chat/completions" && IsCompressionRequest(item.Body));
+        using var request = JsonDocument.Parse(handler.Requests.Last(item => item.Path == "/v1/chat/completions").Body);
+        var messages = request.RootElement.GetProperty("messages");
+        Assert.Equal(6, messages.GetArrayLength());
+        Assert.Contains("一番目", GetMessageTexts(messages.ToString()));
+        Assert.DoesNotContain(handler.Requests, item =>
+            item.Path == "/v1/chat/completions" && IsCompressionRequest(item.Body));
     }
 
     [Theory]
