@@ -34,10 +34,17 @@ internal sealed class SentenceTagCarryover
         }
 
         var limit = text.Length <= 10 ? 1 : 2;
-        var tags = _leadingTags.Take(limit).ToArray();
+        var tags = _leadingTags.TakeLast(limit).ToArray();
         var hasWhisper = tags.Contains("<whisper>");
         var closesWhisper = text.Contains("</whisper>", StringComparison.Ordinal);
         var suffix = hasWhisper && _whisperClosed && !closesWhisper ? "</whisper>" : "";
+        if (hasWhisper && !_whisperClosed &&
+            text.AsSpan().TrimStart().StartsWith("</whisper>", StringComparison.Ordinal))
+        {
+            var closingEnd = text.IndexOf("</whisper>", StringComparison.Ordinal) + "</whisper>".Length;
+            text = text.Insert(closingEnd, "<whisper>");
+            suffix = "</whisper>";
+        }
         _whisperClosed |= closesWhisper;
         return string.Concat(tags) + text + suffix;
     }

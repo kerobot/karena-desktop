@@ -72,7 +72,7 @@ public sealed class SpeechPlaybackQueueTests
     }
 
     [Theory]
-    [InlineData(true, "<soft><shy>2222222222222222222！", "<soft>短い")]
+    [InlineData(true, "<soft><shy>2222222222222222222！", "<shy>短い")]
     [InlineData(false, "2222222222222222222！", "短い")]
     public async Task Carryover_AppliesOnlyToLaterChunksAndCanBeDisabled(
         bool enabled, string second, string third)
@@ -106,9 +106,21 @@ public sealed class SpeechPlaybackQueueTests
         Assert.Equal(new[]
         {
             "<whisper>1111111111111111111。",
-            "<whisper></whisper><breath>2222222222222222222！",
+            "<whisper></whisper><whisper><breath>2222222222222222222！</whisper>",
             "<shy>3333333333333333333？"
         }, tts.Synthesized);
+    }
+
+    [Fact]
+    public async Task Carryover_LimitsTagsOnShortChunksWithoutDroppingTheLastStyle()
+    {
+        var tts = new FakeTtsClient();
+        var player = new BlockingAudioPlayer();
+        player.ReleaseFirstPlay.TrySetResult();
+        using var guard = new SpeechActivityGuard(_ => { });
+        await using var queue = new SpeechPlaybackQueue(tts, player, guard, log: _ => { });
+        await queue.EnqueueAsync("<bright><soft><flustered>1111111111111111111。短い");
+        Assert.Equal("<flustered>短い", tts.Synthesized.Last());
     }
 
     [Fact]
