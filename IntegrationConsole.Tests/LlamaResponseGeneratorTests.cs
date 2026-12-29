@@ -190,6 +190,89 @@ public sealed class LlamaResponseGeneratorTests
         Assert.False(request.RootElement.GetProperty("stream").GetBoolean());
     }
 
+    [Fact]
+    public async Task SavesBrainGeneratedSummaryAndGraduallyUpdatesRelationshipState()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "karena-memory-test-" + Guid.NewGuid());
+        Directory.CreateDirectory(directory);
+        try
+        {
+            _ = PersonalityMemory.Load(directory);
+            File.WriteAllText(Path.Combine(directory, "state.json"),
+                """{"intimacy":24,"experienceStage":"familiar","likes":[],"dislikes":[],"shynessInterestBalance":50,"notes":""}""");
+            var memory = PersonalityMemory.Load(directory);
+            var handler = new FakeServer();
+            handler.ChatResponses.Enqueue(Completion("うれしいよ！"));
+            var summaryPayload = JsonSerializer.Serialize(new
+            {
+                summary = "一緒に紅茶を飲む約束をした。",
+                state = new
+                {
+                    intimacy = 80,
+                    experienceStage = "close",
+                    likes = new[] { "紅茶" },
+                    dislikes = Array.Empty<string>(),
+                    shynessInterestBalance = 80,
+                    notes = "次は一緒に飲む"
+                }
+            });
+            handler.ChatResponses.Enqueue(Completion(summaryPayload));
+            using var generator = new LlamaResponseGenerator("llm-test", client: new HttpClient(handler),
+                memory: memory);
+
+            await generator.GenerateAsync(Incoming("紅茶が好き"), CancellationToken.None);
+            await generator.CompleteConversationAsync(CancellationToken.None);
+
+            Assert.Contains("一緒に紅茶を飲む約束", File.ReadAllText(Path.Combine(directory, "summaries.jsonl")));
+            using var state = JsonDocument.Parse(File.ReadAllText(Path.Combine(directory, "state.json")));
+            Assert.Equal(25, state.RootElement.GetProperty("intimacy").GetInt32());
+            Assert.Equal("close", state.RootElement.GetProperty("experienceStage").GetString());
+            Assert.Equal(51, state.RootElement.GetProperty("shynessInterestBalance").GetInt32());
+            Assert.Equal("shy", memory.CurrentHumidityLevel);
+            using var request = JsonDocument.Parse(
+                handler.Requests.Last(request => request.Path == "/v1/chat/completions").Body);
+            var messages = request.RootElement.GetProperty("messages");
+            Assert.Contains("要約", messages[messages.GetArrayLength() - 1]
+                .GetProperty("content").GetString());
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task RemovesUnapprovedTagsBeforeSpeakingAndRetainingResponse()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "karena-memory-test-" + Guid.NewGuid());
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var memory = PersonalityMemory.Load(directory);
+            var handler = new FakeServer();
+            handler.ChatResponses.Enqueue(Completion("<bright>こんにちは</bright><unknown>危険</unknown>"));
+            handler.ChatResponses.Enqueue(Completion("次の返事"));
+            var logs = new List<string>();
+            using var generator = new LlamaResponseGenerator("llm-test", client: new HttpClient(handler),
+                memory: memory, log: logs.Add);
+
+            var first = await generator.GenerateAsync(Incoming("こんにちは"), CancellationToken.None);
+            await generator.GenerateAsync(Incoming("続けて"), CancellationToken.None);
+
+            Assert.Equal("<bright>こんにちは危険", first.Text);
+            Assert.Contains(logs, message => message.Contains("humidity normal") && message.Contains("<bright>"));
+            using var request = JsonDocument.Parse(
+                handler.Requests.Last(item => item.Path == "/v1/chat/completions").Body);
+            Assert.Equal(first.Text,
+                request.RootElement.GetProperty("messages")[2].GetProperty("content").GetString());
+            Assert.DoesNotContain("<unknown>", request.RootElement.GetProperty("messages").ToString());
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     [Theory]
     [InlineData("null")]
     [InlineData("\"\"")]
@@ -266,6 +349,11 @@ public sealed class LlamaResponseGeneratorTests
     }
 
     private static Utterance Incoming(string text) => new() { Id = Guid.NewGuid(), Text = text, Direction = "ear" };
+
+    private static string Completion(string content) => JsonSerializer.Serialize(new
+    {
+        choices = new[] { new { finish_reason = "stop", message = new { content } } }
+    });
 
     private sealed class FakeServer : HttpMessageHandler
     {

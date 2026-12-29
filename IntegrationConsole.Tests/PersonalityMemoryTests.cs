@@ -1,0 +1,99 @@
+using System.Text.Json;
+using IntegrationConsole;
+
+namespace IntegrationConsole.Tests;
+
+public sealed class PersonalityMemoryTests
+{
+    [Fact]
+    public void LoadsEditablePersonalityStateAndRecentSummaries()
+    {
+        var directory = CreateDirectory();
+        try
+        {
+            var logs = new List<string>();
+            _ = PersonalityMemory.Load(directory, log: logs.Add);
+            Assert.Contains(logs, message => message.Contains("Default personality"));
+
+            File.WriteAllText(Path.Combine(directory, "personality.txt"), "編集した人格");
+            File.WriteAllText(Path.Combine(directory, "state.json"),
+                """{"intimacy":60,"experienceStage":"close","likes":["紅茶"],"dislikes":["大きな音"],"shynessInterestBalance":45,"notes":"約束を守る"}""");
+            File.WriteAllText(Path.Combine(directory, "summaries.jsonl"),
+                JsonSerializer.Serialize(new PersonalityMemory.MemorySummary(
+                    new DateTimeOffset(2026, 12, 28, 0, 0, 0, TimeSpan.Zero), "一緒に紅茶を飲む約束をした。")) +
+                Environment.NewLine);
+
+            var memory = PersonalityMemory.Load(directory, summaryCount: 1);
+
+            Assert.Contains("編集した人格", memory.SystemPrompt);
+            Assert.Contains("現在の状態", memory.SystemPrompt);
+            Assert.Contains("紅茶", memory.SystemPrompt);
+            Assert.Contains("一緒に紅茶を飲む約束", memory.SystemPrompt);
+            Assert.Equal("warm", memory.CurrentHumidityLevel);
+            Assert.Contains("自然に甘く", memory.StyleCaption);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void FiltersUnknownAndOverLevelTagsAndUsesStateHumidity()
+    {
+        var directory = CreateDirectory();
+        try
+        {
+            _ = PersonalityMemory.Load(directory);
+            var normal = PersonalityMemory.Load(directory);
+
+            var filtered = normal.FilterResponse(
+                "<bright>こんにちは</bright><flustered>照れ</flustered><unknown>謎</unknown>", out var usedTags);
+
+            Assert.Equal("<bright>こんにちは照れ謎", filtered);
+            Assert.Equal(new[] { "<bright>" }, usedTags);
+
+            File.WriteAllText(Path.Combine(directory, "state.json"),
+                """{"intimacy":80,"experienceStage":"bonded","likes":[],"dislikes":[],"shynessInterestBalance":50,"notes":""}""");
+            var maximum = PersonalityMemory.Load(directory);
+            filtered = maximum.FilterResponse("<flustered>照れ</flustered>", out usedTags);
+
+            Assert.Equal("maximum", maximum.CurrentHumidityLevel);
+            Assert.Contains("親密で柔らかく", maximum.StyleCaption);
+            Assert.Equal("<flustered>照れ", filtered);
+            Assert.Equal(new[] { "<flustered>" }, usedTags);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void DisabledMemoryDoesNotCreateFilesOrAlterLegacyBehavior()
+    {
+        var directory = CreateDirectory();
+        try
+        {
+            var memory = PersonalityMemory.Load(directory, enabled: false);
+            const string response = "<unknown>legacy response</unknown>";
+
+            Assert.False(memory.IsEnabled);
+            Assert.Null(memory.StyleCaption);
+            Assert.Equal(response, memory.FilterResponse(response, out var tags));
+            Assert.Empty(tags);
+            Assert.Empty(Directory.GetFiles(directory));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    private static string CreateDirectory()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "karena-memory-test-" + Guid.NewGuid());
+        Directory.CreateDirectory(directory);
+        return directory;
+    }
+}

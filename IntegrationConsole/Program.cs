@@ -80,7 +80,19 @@ catch (ArgumentException exception)
     Console.Error.WriteLine(exception.Message);
     return 2;
 }
-using var mouth = new MouthClient(mouthToken, new Uri(mouthUrl), voiceMode: voiceMode);
+PersonalityMemory memory;
+try
+{
+    memory = PersonalityMemory.FromEnvironment(Environment.GetEnvironmentVariable,
+        message => ConsoleLog.Write("memory", message, ConsoleColor.DarkCyan));
+}
+catch (ArgumentException exception)
+{
+    Console.Error.WriteLine(exception.Message);
+    return 2;
+}
+using var mouth = new MouthClient(mouthToken, new Uri(mouthUrl), voiceMode: voiceMode,
+    styleCaption: memory.StyleCaption);
 ConsoleLog.Write("voice", $"Voice mode: {voiceMode.ToString().ToLowerInvariant()}.",
     voiceMode == ConsoleVoiceMode.Fixed ? ConsoleColor.Green : ConsoleColor.Yellow);
 using var shutdown = new CancellationTokenSource();
@@ -107,7 +119,7 @@ if (!bridgeMode)
     var streamingEnabled = !string.Equals(streamingSetting, "0", StringComparison.OrdinalIgnoreCase) &&
         !string.Equals(streamingSetting, "false", StringComparison.OrdinalIgnoreCase);
     using var generator = new LlamaResponseGenerator(llmToken!, Environment.GetEnvironmentVariable("EYE_SPIKE_TOKEN"),
-        streamingEnabled: streamingEnabled);
+        streamingEnabled: streamingEnabled, memory: memory);
     var listener = new EarListener(vadModel, whisperModel, mouth, generator,
         utterance => earEvents.Publish(utterance), filterOptions, conversationDuration, bridgeMode: false);
     try
@@ -119,6 +131,11 @@ if (!bridgeMode)
     {
         ConsoleLog.Write("error", $"Ear stopped: {exception.Message}", ConsoleColor.Red);
         return 1;
+    }
+    finally
+    {
+        using var summaryTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        await generator.CompleteConversationAsync(summaryTimeout.Token);
     }
 }
 
