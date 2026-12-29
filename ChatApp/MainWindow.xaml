@@ -1,0 +1,131 @@
+<Window x:Class="ChatApp.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="カレナとお話" Height="820" Width="1280" MinHeight="620" MinWidth="980"
+        Background="#FFF4E9E2" WindowStartupLocation="CenterScreen">
+    <Grid>
+        <Image x:Name="RoomImage" Stretch="UniformToFill" Opacity="0.5" />
+        <Grid Background="#BFFFF8F3">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="1.05*" />
+                <ColumnDefinition Width="0.95*" />
+            </Grid.ColumnDefinitions>
+
+            <Grid Grid.Column="0" Margin="30,35,15,35">
+                <Border CornerRadius="28" Background="#38FFFFFF" BorderBrush="#80FFFFFF" BorderThickness="1">
+                    <Grid x:Name="CharacterStage" RenderTransformOrigin="0.5,0.96">
+                        <Grid.RenderTransform>
+                            <ScaleTransform x:Name="BreathingTransform" />
+                        </Grid.RenderTransform>
+                        <Image x:Name="CharacterImage" Stretch="Uniform" Margin="30,10,30,0"
+                               Visibility="Collapsed" />
+                        <Rectangle x:Name="ImageBlinkLine" Width="48" Height="3" RadiusX="2" RadiusY="2"
+                                   Fill="#FF4B3545" HorizontalAlignment="Center"
+                                   VerticalAlignment="Center" Margin="0,0,0,80"
+                                   Visibility="Collapsed" />
+                        <Viewbox x:Name="Placeholder" Stretch="Uniform" Margin="35,30,35,0">
+                            <Grid Width="450" Height="560">
+                                <Ellipse Width="295" Height="335" Fill="#FF594454"
+                                         HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                                         Margin="0,0,0,5" />
+                                <Ellipse Width="210" Height="210" Fill="#FFFFDCCB"
+                                         HorizontalAlignment="Center" VerticalAlignment="Top"
+                                         Margin="0,45,0,0" />
+                                <Path Data="M 115,115 C 125,5 320,5 335,128 C 300,82 267,90 224,71 C 190,100 151,111 115,115 Z"
+                                      Fill="#FF594454" />
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center"
+                                            VerticalAlignment="Top" Margin="0,137,0,0">
+                                    <Ellipse x:Name="LeftEye" Width="14" Height="19" Fill="#FF4B3545"
+                                             Margin="0,0,40,0" />
+                                    <Ellipse x:Name="RightEye" Width="14" Height="19" Fill="#FF4B3545"
+                                             Margin="40,0,0,0" />
+                                </StackPanel>
+                                <Rectangle x:Name="BlinkLine" Width="28" Height="3" RadiusX="2" RadiusY="2"
+                                           Fill="#FF4B3545" HorizontalAlignment="Left"
+                                           VerticalAlignment="Top" Margin="147,145,0,0"
+                                           Visibility="Collapsed" />
+                                <Rectangle x:Name="BlinkLineRight" Width="28" Height="3" RadiusX="2" RadiusY="2"
+                                           Fill="#FF4B3545" HorizontalAlignment="Right"
+                                           VerticalAlignment="Top" Margin="0,145,147,0"
+                                           Visibility="Collapsed" />
+                                <Ellipse x:Name="LeftCheek" Width="39" Height="18" Fill="#55EF8290"
+                                         HorizontalAlignment="Left" VerticalAlignment="Top"
+                                         Margin="105,176,0,0" />
+                                <Ellipse x:Name="RightCheek" Width="39" Height="18" Fill="#55EF8290"
+                                         HorizontalAlignment="Right" VerticalAlignment="Top"
+                                         Margin="0,176,105,0" />
+                                <Ellipse x:Name="PlaceholderMouth" Width="16" Height="6" Fill="#FFB45D74"
+                                         HorizontalAlignment="Center" VerticalAlignment="Top"
+                                         Margin="0,185,0,0" RenderTransformOrigin="0.5,0.5">
+                                    <Ellipse.RenderTransform>
+                                        <ScaleTransform x:Name="MouthTransform" ScaleY="0.45" />
+                                    </Ellipse.RenderTransform>
+                                </Ellipse>
+                                <TextBlock Text="座っているカレナ" FontSize="26" Foreground="#FFFDF8F5"
+                                           HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                                           Margin="0,0,0,62" />
+                            </Grid>
+                        </Viewbox>
+                        <TextBlock x:Name="AssetHint" Text="画像は %LOCALAPPDATA%\karena-desktop\images に配置できます"
+                                   HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                                   Margin="20" Foreground="#FF604E5A" FontSize="13"
+                                   Visibility="Collapsed" />
+                    </Grid>
+                </Border>
+            </Grid>
+
+            <Border Grid.Column="1" Margin="15,35,35,35" Padding="25"
+                    CornerRadius="24" Background="#FDFBF9" BorderBrush="#FFE7D8D2" BorderThickness="1">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <StackPanel Grid.Row="0" Margin="0,0,0,16">
+                        <TextBlock Text="カレナとお話" FontSize="27" FontWeight="SemiBold"
+                                   Foreground="{StaticResource Ink}" />
+                        <StackPanel Orientation="Horizontal" Margin="0,7,0,0">
+                            <TextBlock x:Name="StatusText" Text="接続待ち" Foreground="#FF827681" />
+                            <TextBlock Text="  ·  親密度 " Foreground="#FF827681" />
+                            <TextBlock x:Name="AffinityText" Text="—" Foreground="#FF827681" />
+                            <TextBlock Text="  ·  湿度 " Foreground="#FF827681" />
+                            <TextBlock x:Name="HumidityText" Text="—" Foreground="#FF827681" />
+                        </StackPanel>
+                    </StackPanel>
+
+                    <ScrollViewer x:Name="LogScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                        <ItemsControl x:Name="ConversationLog">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Margin="0,0,0,12" Padding="13,10" CornerRadius="12"
+                                            Background="{Binding Background}">
+                                        <StackPanel>
+                                            <TextBlock Text="{Binding Label}" FontSize="12"
+                                                       Foreground="#FF887A85" Margin="0,0,0,4" />
+                                            <TextBlock Text="{Binding Text}" TextWrapping="Wrap"
+                                                       FontSize="16" Foreground="{StaticResource Ink}" />
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+
+                    <TextBox x:Name="MessageInput" Grid.Row="2" Margin="0,16,0,9" Padding="12"
+                             MinHeight="58" MaxHeight="110" AcceptsReturn="True" TextWrapping="Wrap"
+                             MaxLength="4000" VerticalScrollBarVisibility="Auto" KeyDown="MessageInput_KeyDown"
+                             ToolTip="Enterで送信、Shift+Enterで改行" />
+                    <Grid Grid.Row="3">
+                        <TextBlock x:Name="ConnectionHint" VerticalAlignment="Center" Foreground="#FF8A7B84"
+                                   Text="IntegrationConsole を起動すると音声入力とテキスト会話が使えます。" />
+                        <Button x:Name="SendButton" Content="送信" HorizontalAlignment="Right"
+                                Padding="24,9" Background="{StaticResource Accent}" Foreground="White"
+                                BorderThickness="0" Click="SendButton_Click" />
+                    </Grid>
+                </Grid>
+            </Border>
+        </Grid>
+    </Grid>
+</Window>

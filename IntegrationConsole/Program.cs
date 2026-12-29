@@ -101,18 +101,6 @@ Console.CancelKeyPress += (_, eventArgs) =>
     eventArgs.Cancel = true;
     shutdown.Cancel();
 };
-await using var earEvents = new EarEventServer(earToken);
-try
-{
-    await earEvents.StartAsync(shutdown.Token);
-    ConsoleLog.Write("ear", "NDJSON events available on 127.0.0.1:9879/events.", ConsoleColor.DarkCyan);
-}
-catch (Exception exception)
-{
-    ConsoleLog.Write("error", $"Ear event API could not start ({exception.GetType().Name}).", ConsoleColor.Red);
-    return 1;
-}
-
 if (!bridgeMode)
 {
     var streamingSetting = Environment.GetEnvironmentVariable("INTEGRATION_BRAIN_STREAMING");
@@ -120,6 +108,17 @@ if (!bridgeMode)
         !string.Equals(streamingSetting, "false", StringComparison.OrdinalIgnoreCase);
     using var generator = new LlamaResponseGenerator(llmToken!, Environment.GetEnvironmentVariable("EYE_SPIKE_TOKEN"),
         streamingEnabled: streamingEnabled, memory: memory);
+    await using var earEvents = new EarEventServer(earToken, generator, mouth, memory);
+    try
+    {
+        await earEvents.StartAsync(shutdown.Token);
+        ConsoleLog.Write("ear", "Authenticated chat API available on 127.0.0.1:9879.", ConsoleColor.DarkCyan);
+    }
+    catch (Exception exception)
+    {
+        ConsoleLog.Write("error", $"Ear event API could not start ({exception.GetType().Name}).", ConsoleColor.Red);
+        return 1;
+    }
     var listener = new EarListener(vadModel, whisperModel, mouth, generator,
         utterance => earEvents.Publish(utterance), filterOptions, conversationDuration, bridgeMode: false);
     try
@@ -139,6 +138,18 @@ if (!bridgeMode)
     }
 }
 
+await using var bridgeEarEvents = new EarEventServer(earToken);
+try
+{
+    await bridgeEarEvents.StartAsync(shutdown.Token);
+    ConsoleLog.Write("ear", "NDJSON events available on 127.0.0.1:9879/events.", ConsoleColor.DarkCyan);
+}
+catch (Exception exception)
+{
+    ConsoleLog.Write("error", $"Ear event API could not start ({exception.GetType().Name}).", ConsoleColor.Red);
+    return 1;
+}
+
 var lockPath = Environment.GetEnvironmentVariable("BRIDGE_LOCK_PATH") ??
     Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "KarenaDesktop", "bridge.lock");
@@ -148,7 +159,7 @@ try
 {
     using var session = new BridgeSession(lockPath, transport, incomingDirection: "mouth");
     var listener = new EarListener(vadModel, whisperModel, mouth, new BridgeResponseGenerator(session),
-        utterance => earEvents.Publish(utterance), filterOptions, conversationDuration, bridgeMode: true);
+        utterance => bridgeEarEvents.Publish(utterance), filterOptions, conversationDuration, bridgeMode: true);
     await listener.RunAsync(shutdown.Token);
     return 0;
 }

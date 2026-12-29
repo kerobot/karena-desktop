@@ -14,6 +14,20 @@ public interface IStreamingResponseGenerator : IResponseGenerator
         Utterance incoming, Func<string, CancellationToken, Task> onSentence, CancellationToken cancellationToken);
 }
 
+public interface IConversationResponseGenerator : IResponseGenerator
+{
+    Task<Utterance> GenerateConversationAsync(Utterance incoming,
+        Func<string, CancellationToken, Task> onNarration, CancellationToken cancellationToken);
+}
+
+public interface IConversationStreamingResponseGenerator : IStreamingResponseGenerator,
+    IConversationResponseGenerator
+{
+    Task<StreamingGenerationResult> GenerateConversationStreamingAsync(
+        Utterance incoming, Func<string, CancellationToken, Task> onNarration,
+        Func<string, CancellationToken, Task> onSentence, CancellationToken cancellationToken);
+}
+
 public sealed record StreamingGenerationResult(Utterance Response, double FirstTokenMilliseconds,
     double FirstSentenceMilliseconds, double GenerationMilliseconds);
 

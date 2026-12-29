@@ -8,11 +8,19 @@
 
 ### 起動
 
-1. .NET 10 SDK、Vulkan 対応ドライバー、Windows の既定マイクを用意し、`dotnet build IntegrationConsole/IntegrationConsole.csproj -c Release` と `dotnet build MouthSpike/MouthSpike.csproj -c Release` を実行します。
+1. .NET 10 SDK、Vulkan 対応ドライバー、Windows の既定マイクを用意し、`dotnet build IntegrationConsole/IntegrationConsole.csproj -c Release`、`dotnet build ChatApp/ChatApp.csproj -c Release` と `dotnet build MouthSpike/MouthSpike.csproj -c Release` を実行します。
 2. MouthSpike、Irodori-TTS、llama-server、必要に応じて EyeSpike をそれぞれ起動します。MouthSpike の HTTP API は `dotnet run --project MouthSpike -c Release -- --serve` で起動し、`127.0.0.1:9878` のみで待ち受けます。EyeSpike は既定でカメラ OFF のため、キャプチャ前に画面で ON にします。llama-server の準備は次節を参照してください。
 3. シークレット管理から `EAR_SPIKE_API_TOKEN`、`MOUTH_SPIKE_API_TOKEN`、`IRODORI_TTS_TOKEN`、`LLAMA_API_KEY`、目を使う場合は `EYE_SPIKE_TOKEN` を環境変数に設定します。`LLAMA_API_KEY` は llama-server と統合コンソールに同じ値を設定します（`--bridge` では不要）。モデルのパスは `SILERO_VAD_MODEL` と `WHISPER_MODEL` に設定してください。値をソース、コマンド履歴、ログに残さないでください。
 4. `dotnet run --project IntegrationConsole -c Release` を実行します。マイク使用中は赤い表示が出ます。`Ctrl+Shift+F9` でグローバルミュートを切り替えます。ホットキー登録に失敗した場合は、コンソールにフォーカスして `M` を押します。Ctrl+C で終了します。
 5. 目を単発取得する場合は、別コンソールで `dotnet run --project IntegrationConsole -c Release -- --capture-eye` を実行します。ログには解像度と遅延のみを出し、画像を表示・保存しません。
+
+### Phase 4: 会話画面
+
+`ChatApp` は会話ログとテキスト入力を表示する Windows WPF クライアントです。音声入力は引き続き `IntegrationConsole` が担当します。上記の手順で統合コンソールを起動したまま、別の PowerShell で `EAR_SPIKE_API_TOKEN` を同じ値に設定し、`dotnet run --project ChatApp -c Release` を実行してください。テキスト入力も音声入力と同じ脳・文単位の口ストリームを通ります。認証付きの会話 API は既存の `127.0.0.1:9879` だけで待ち受けます。
+
+部屋背景・カレナ画像・表情差分は `%LOCALAPPDATA%\karena-desktop\images` に置くと読み込まれます。ファイル名は `room.png`、`karena.png`、`happy.png`、`blushing.png`、`wateryeyes.png` です。任意で `blink.png` を置くと瞬き差分にも使います。表情差分が無い場合は `karena.png`、さらに画像が無い場合は描画プレースホルダーを使います。呼吸・瞬きは常時動作し、発話中は口の簡易アニメーションを動かします。画像ファイルはリポジトリに追加しないでください。
+
+認証トークンは既定で `EAR_SPIKE_API_TOKEN`、API URL は `http://127.0.0.1:9879/` です。URL を `KARENA_CHAT_API_URL` で変更する場合も loopback HTTP 以外には接続しません。画面には親密度・湿度と、ログの地の文／会話部／けろの発話を分けて表示します。
 
 区間ログには VAD 終了、認識時間、ウェイクワード、橋の往復時間と両端の発話 ID、TTS 合成・再生、発話終了から再生開始までの概算レイテンシが含まれます。サービス仕様、HTTP エラー、NDJSON の詳細は [`docs/phase-1-apis.md`](docs/phase-1-apis.md) を参照してください。橋モードでは標準出力・入力を SSH トランスポートに接続し、診断ログは標準エラーへ分離します。
 
