@@ -151,6 +151,35 @@ public sealed class LlamaResponseGeneratorTests
     }
 
     [Fact]
+    public async Task StructuredStreamingDisplaysNarrationAndSpeaksOnlyDialogue()
+    {
+        var handler = new FakeServer();
+        handler.StreamResponses.Enqueue(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"【地の文】部屋に夕日が差し込んで、カレナが笑顔で振り返る。\"}}]}\n\n" +
+            "data: {\"choices\":[{\"delta\":{\"content\":\"【会話】おかえり、けろ！今日も会えてうれしいよ。\"}}]}\n\n" +
+            "data: [DONE]\n\n");
+        using var generator = new LlamaResponseGenerator("llm-test", client: new HttpClient(handler));
+        var narration = new List<string>();
+        var spoken = new List<string>();
+
+        var result = await generator.GenerateConversationStreamingAsync(Incoming("こんにちは"),
+            (text, _) =>
+            {
+                narration.Add(text);
+                return Task.CompletedTask;
+            },
+            (sentence, _) =>
+            {
+                spoken.Add(sentence);
+                return Task.CompletedTask;
+            }, CancellationToken.None);
+
+        Assert.Equal("部屋に夕日が差し込んで、カレナが笑顔で振り返る。", Assert.Single(narration));
+        Assert.Equal(new[] { "おかえり、けろ！今日も会えてうれしいよ。" }, spoken);
+        Assert.Equal(string.Concat(spoken), result.Response.Text);
+    }
+
+    [Fact]
     public async Task StreamingTagsChangeHumidityBeforeFirstSentenceAndNextTurnResetsIt()
     {
         var directory = Path.Combine(Path.GetTempPath(), "karena-memory-test-" + Guid.NewGuid());
@@ -357,7 +386,8 @@ public sealed class LlamaResponseGeneratorTests
             using var request = JsonDocument.Parse(
                 handler.Requests.Single(item => item.Path == "/v1/chat/completions").Body);
             Assert.Equal(
-                "あなたはデスクトップに住むカレナ。太陽のように元気いっぱいでしっかり者。知識豊富でオタク文化やネットミームにも詳しく、けろのことが大好き。音声で聞きやすい自然な日本語で、短く1〜3文で答えて。",
+                "あなたはデスクトップに住むカレナ。太陽のように元気いっぱいでしっかり者。知識豊富でオタク文化やネットミームにも詳しく、けろのことが大好き。音声で聞きやすい自然な日本語で、短く1〜3文で答えて。\n" +
+                "応答は必ず「【地の文】背景や状況描写【会話】カレナが実際に話す言葉」の順で出力してください。各見出しは一度だけ使い、見出し以外の前置きは付けず、話し方タグは会話部だけに付けてください。",
                 request.RootElement.GetProperty("messages")[0].GetProperty("content").GetString());
         }
         finally

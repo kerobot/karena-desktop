@@ -315,10 +315,16 @@ internal sealed class EarListener(
         if (!_conversation.ShouldRespond(awake))
             return;
 
-        if (responseGenerator is IStreamingResponseGenerator { StreamingEnabled: true } streamingGenerator)
+        if (responseGenerator is IConversationStreamingResponseGenerator { StreamingEnabled: true } streamingGenerator)
         {
             await ProcessStreamingResponseAsync(utterance, segmentFinishedAt, recognitionTimer.Elapsed.TotalMilliseconds,
                 mouth, streamingGenerator, cancellationToken);
+            return;
+        }
+        if (responseGenerator is IStreamingResponseGenerator { StreamingEnabled: true } basicStreamingGenerator)
+        {
+            await ProcessStreamingResponseAsync(utterance, segmentFinishedAt,
+                recognitionTimer.Elapsed.TotalMilliseconds, mouth, basicStreamingGenerator, cancellationToken);
             return;
         }
 
@@ -326,7 +332,14 @@ internal sealed class EarListener(
         Utterance response;
         try
         {
-            response = await responseGenerator.GenerateAsync(utterance, cancellationToken);
+            response = responseGenerator is IConversationResponseGenerator conversationGenerator
+                ? await conversationGenerator.GenerateConversationAsync(utterance, (narration, _) =>
+                {
+                    if (!string.IsNullOrWhiteSpace(narration))
+                        publishEvent(CreateEventUtterance(utterance, "narration", narration));
+                    return Task.CompletedTask;
+                }, cancellationToken)
+                : await responseGenerator.GenerateAsync(utterance, cancellationToken);
         }
         catch (Exception exception) when (exception is not OperationCanceledException ||
             !cancellationToken.IsCancellationRequested)
@@ -336,6 +349,8 @@ internal sealed class EarListener(
             return;
         }
         responseTimer.Stop();
+        if (!bridgeMode)
+            publishEvent(response);
         if (!bridgeMode)
             ConsoleLog.Event(response);
         ConsoleLog.Write(bridgeMode ? "bridge" : "response",
@@ -396,12 +411,28 @@ internal sealed class EarListener(
         StreamingGenerationResult generated;
         try
         {
-            generated = await generator.GenerateStreamingAsync(utterance, async (sentence, token) =>
+            async Task QueueDialogueAsync(string sentence, CancellationToken token)
             {
                 if (playbackTask.IsCompleted && !playbackTask.IsCompletedSuccessfully)
                     await playbackTask;
+                publishEvent(CreateEventUtterance(utterance, "mouth", sentence));
                 await sentences.Writer.WriteAsync(sentence, token);
-            }, cancellationToken);
+            }
+
+            if (generator is IConversationStreamingResponseGenerator conversationGenerator)
+            {
+                generated = await conversationGenerator.GenerateConversationStreamingAsync(utterance,
+                    (narration, _) =>
+                    {
+                        if (!string.IsNullOrWhiteSpace(narration))
+                            publishEvent(CreateEventUtterance(utterance, "narration", narration));
+                        return Task.CompletedTask;
+                    }, QueueDialogueAsync, cancellationToken);
+            }
+            else
+            {
+                generated = await generator.GenerateStreamingAsync(utterance, QueueDialogueAsync, cancellationToken);
+            }
         }
         catch (Exception exception)
         {
@@ -497,6 +528,14 @@ internal sealed class EarListener(
     private static string SegmentDetails(int audioSamples, int speechSamples, float? noSpeechProbability) =>
         $"duration {audioSamples / 16000.0:F2} s; speech {speechSamples / 16000.0:F2} s; " +
         $"no-speech {(noSpeechProbability.HasValue ? noSpeechProbability.Value.ToString("F3", System.Globalization.CultureInfo.InvariantCulture) : "n/a")}";
+
+    private static Utterance CreateEventUtterance(Utterance incoming, string direction, string text) => new()
+    {
+        Id = incoming.Id,
+        Timestamp = DateTimeOffset.UtcNow,
+        Direction = direction,
+        Text = text
+    };
 
     private async Task MonitorPlaybackGuardAsync(MouthClient mouth, CancellationToken cancellationToken)
     {

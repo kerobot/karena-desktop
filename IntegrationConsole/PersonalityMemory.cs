@@ -30,10 +30,17 @@ public sealed class PersonalityMemory
 
     public bool IsEnabled { get; }
     public string CurrentHumidityLevel => CurrentHumidity.Name;
+    public int CurrentHumidityStrength => CurrentHumidity.MaximumTagStrength;
+    public int CurrentSceneStrength => _sceneStrength;
     public string? StyleCaption => IsEnabled ? CurrentHumidity.StyleCaption : null;
-    public string SystemPrompt => IsEnabled ? BuildSystemPrompt() : DefaultPersona;
+    public string SystemPrompt => (IsEnabled ? BuildSystemPrompt() : DefaultPersona) +
+        "\n" + ConversationOutputInstruction;
     public RelationshipState State => _state;
     public string DirectoryPath => _directory;
+    private const string ConversationOutputInstruction =
+        "応答は必ず「【地の文】背景や状況描写【会話】カレナが実際に話す言葉」の順で出力してください。" +
+        "各見出しは一度だけ使い、地の文と会話を混ぜず、見出し以外の前置きは付けないでください。" +
+        "地の文は短く、会話部は音声で自然な日本語にしてください。話し方タグは会話部だけに付けてください。";
 
     private PersonalityMemory(string directory, int summaryCount, Action<string> log, bool enabled,
         string persona, RelationshipState state, HumidityConfiguration humidity, List<MemorySummary> summaries,

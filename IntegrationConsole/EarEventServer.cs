@@ -17,7 +17,7 @@ public sealed class EarEventHub
         new BoundedChannelOptions(128)
         {
             SingleReader = true,
-            SingleWriter = true,
+            SingleWriter = false,
             FullMode = BoundedChannelFullMode.DropOldest
         });
     private int _activeStream;
@@ -33,10 +33,28 @@ public sealed class EarEventHub
     public void EndStream() => Volatile.Write(ref _activeStream, 0);
 }
 
-public sealed class EarEventApiService(EarEventHub hub, string token, TimeProvider? clock = null)
+public sealed class EarEventApiService
 {
     private static readonly TimeSpan Freshness = TimeSpan.FromSeconds(60);
-    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+    private const int MaximumChatCharacters = 4000;
+    private readonly EarEventHub hub;
+    private readonly string token;
+    private readonly ChatConversationService? conversation;
+    private readonly TimeProvider _clock;
+
+    public EarEventApiService(EarEventHub hub, string token, TimeProvider? clock = null)
+        : this(hub, token, null, clock)
+    {
+    }
+
+    public EarEventApiService(EarEventHub hub, string token, ChatConversationService? conversation,
+        TimeProvider? clock)
+    {
+        this.hub = hub;
+        this.token = token;
+        this.conversation = conversation;
+        _clock = clock ?? TimeProvider.System;
+    }
 
     public async Task HandleEventsAsync(HttpContext context)
     {
@@ -74,6 +92,89 @@ public sealed class EarEventApiService(EarEventHub hub, string token, TimeProvid
         }
     }
 
+    public async Task HandleChatAsync(HttpContext context)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        if (!IsAuthorized(context, token))
+        {
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            return;
+        }
+        if (conversation is null)
+        {
+            context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+            return;
+        }
+        if (!context.Request.HasJsonContentType())
+        {
+            context.Response.StatusCode = StatusCodes.Status415UnsupportedMediaType;
+            return;
+        }
+
+        ChatRequest? request;
+        try
+        {
+            request = await context.Request.ReadFromJsonAsync<ChatRequest>(
+                cancellationToken: context.RequestAborted);
+        }
+        catch (JsonException)
+        {
+            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            return;
+        }
+        if (request is null || string.IsNullOrWhiteSpace(request.Text) ||
+            request.Text.Length > MaximumChatCharacters)
+        {
+            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            return;
+        }
+
+        try
+        {
+            await conversation.SubmitTextAsync(request.Text, context.RequestAborted);
+            context.Response.StatusCode = StatusCodes.Status204NoContent;
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+        }
+        catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+        {
+        }
+        catch (Exception)
+        {
+            context.Response.StatusCode = StatusCodes.Status502BadGateway;
+        }
+    }
+
+    public async Task HandleStatusAsync(HttpContext context)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        if (!IsAuthorized(context, token))
+        {
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            return;
+        }
+        if (conversation is null)
+        {
+            context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+            return;
+        }
+
+        try
+        {
+            await context.Response.WriteAsJsonAsync(
+                await conversation.GetStatusAsync(context.RequestAborted), context.RequestAborted);
+        }
+        catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+        {
+        }
+        catch (Exception)
+        {
+            context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+        }
+    }
+
     private static bool IsAuthorized(HttpContext context, string expectedToken)
     {
         var supplied = context.Request.Headers.Authorization.ToString();
@@ -81,6 +182,8 @@ public sealed class EarEventApiService(EarEventHub hub, string token, TimeProvid
             SHA256.HashData(Encoding.UTF8.GetBytes(supplied)),
             SHA256.HashData(Encoding.UTF8.GetBytes(string.Concat("Bearer ", expectedToken))));
     }
+
+    private sealed record ChatRequest(string Text);
 }
 
 public sealed class EarEventServer : IAsyncDisposable
@@ -89,10 +192,17 @@ public sealed class EarEventServer : IAsyncDisposable
     private readonly EarEventApiService _service;
     private WebApplication? _app;
 
-    public EarEventServer(string token)
+    public EarEventServer(string token, IConversationStreamingResponseGenerator? generator = null,
+        MouthClient? mouth = null, PersonalityMemory? memory = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(token);
-        _service = new EarEventApiService(_hub, token);
+        if (generator is not null && (mouth is null || memory is null))
+            throw new ArgumentException("Chat services require the mouth client and personality memory.");
+        var conversation = generator is null ? null :
+            new ChatConversationService(generator, mouth!, memory!, utterance => _hub.Publish(utterance));
+        _service = conversation is null
+            ? new EarEventApiService(_hub, token)
+            : new EarEventApiService(_hub, token, conversation, null);
     }
 
     public bool Publish(Utterance utterance) => _hub.Publish(utterance);
@@ -107,11 +217,13 @@ public sealed class EarEventServer : IAsyncDisposable
         builder.WebHost.ConfigureKestrel(options =>
         {
             options.Listen(IPAddress.Loopback, 9879);
-            options.Limits.MaxRequestBodySize = 0;
+            options.Limits.MaxRequestBodySize = 16 * 1024;
             options.Limits.MaxConcurrentConnections = 8;
         });
         _app = builder.Build();
         _app.MapGet("/events", (HttpContext context) => _service.HandleEventsAsync(context));
+        _app.MapPost("/chat", (HttpContext context) => _service.HandleChatAsync(context));
+        _app.MapGet("/status", (HttpContext context) => _service.HandleStatusAsync(context));
         try
         {
             await _app.StartAsync(cancellationToken);

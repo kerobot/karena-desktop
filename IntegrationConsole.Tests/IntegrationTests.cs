@@ -126,6 +126,36 @@ public sealed class IntegrationTests
         Assert.Equal(StatusCodes.Status401Unauthorized, context.Response.StatusCode);
     }
 
+    [Fact]
+    public async Task ChatApi_RequiresAuthorizationBeforeCheckingServiceAvailability()
+    {
+        var context = new DefaultHttpContext();
+        context.Request.Method = "POST";
+        context.Request.ContentType = "application/json";
+        context.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes("""{"text":"hello"}"""));
+        context.Response.Body = new MemoryStream();
+
+        await new EarEventApiService(new EarEventHub(), "unit-test-token").HandleChatAsync(context);
+
+        Assert.Equal(StatusCodes.Status401Unauthorized, context.Response.StatusCode);
+    }
+
+    [Fact]
+    public async Task ChatApi_RejectsTextWhenNoConversationServiceIsConfigured()
+    {
+        const string apiToken = "unit-test-token";
+        var context = new DefaultHttpContext();
+        context.Request.Method = "POST";
+        context.Request.ContentType = "application/json";
+        context.Request.Headers.Authorization = string.Concat("Bearer ", apiToken);
+        context.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes("""{"text":"hello"}"""));
+        context.Response.Body = new MemoryStream();
+
+        await new EarEventApiService(new EarEventHub(), apiToken).HandleChatAsync(context);
+
+        Assert.Equal(StatusCodes.Status503ServiceUnavailable, context.Response.StatusCode);
+    }
+
     private static Utterance NewUtterance(DateTimeOffset timestamp) => new()
     {
         Id = Guid.NewGuid(),

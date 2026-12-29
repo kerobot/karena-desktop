@@ -5,10 +5,11 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Bridge;
+using MouthSpike;
 
 namespace IntegrationConsole;
 
-public sealed class LlamaResponseGenerator : IStreamingResponseGenerator, IDisposable
+public sealed class LlamaResponseGenerator : IConversationStreamingResponseGenerator, IDisposable
 {
     private const int ContextSize = 8192;
     private const int MaxResponseTokens = 256;
@@ -17,7 +18,8 @@ public sealed class LlamaResponseGenerator : IStreamingResponseGenerator, IDispo
     private const int DefaultHistoryRecentTurns = 6;
     private const string CompressedHistoryPrefix = "これまでの会話の要約：";
     private const string FallbackResponse = "ごめんね、うまく返事できなかった。もう一度話してね。";
-    private const string Persona = "あなたはデスクトップに住むカレナ。太陽のように元気いっぱいでしっかり者。知識豊富でオタク文化やネットミームにも詳しく、けろのことが大好き。音声で聞きやすい自然な日本語で、短く1〜3文で答えて。";
+    private const string Persona = "あなたはデスクトップに住むカレナ。太陽のように元気いっぱいでしっかり者。知識豊富でオタク文化やネットミームにも詳しく、けろのことが大好き。音声で聞きやすい自然な日本語で、短く1〜3文で答えて。\n" +
+        "応答は必ず「【地の文】背景や状況描写【会話】カレナが実際に話す言葉」の順で出力してください。各見出しは一度だけ使い、見出し以外の前置きは付けず、話し方タグは会話部だけに付けてください。";
     private static readonly Regex LookRequest = new(@"(?:見て|みて)(?:[、。！？!?\s]|$|ください|くれる|ほしい|欲しい|よ|ね)", RegexOptions.CultureInvariant);
     private readonly HttpClient _client;
     private readonly string _token;
@@ -64,8 +66,13 @@ public sealed class LlamaResponseGenerator : IStreamingResponseGenerator, IDispo
         };
     }
 
-    public async Task<Utterance> GenerateAsync(Utterance incoming, CancellationToken cancellationToken)
+    public Task<Utterance> GenerateAsync(Utterance incoming, CancellationToken cancellationToken) =>
+        GenerateConversationAsync(incoming, (_, _) => Task.CompletedTask, cancellationToken);
+
+    public async Task<Utterance> GenerateConversationAsync(Utterance incoming,
+        Func<string, CancellationToken, Task> onNarration, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(onNarration);
         await _gate.WaitAsync(cancellationToken);
         try
         {
@@ -99,6 +106,7 @@ public sealed class LlamaResponseGenerator : IStreamingResponseGenerator, IDispo
             }
 
             string? text = null;
+            string? historyText = null;
             for (var attempt = 0; attempt < 2; attempt++)
             {
                 if (attempt > 0)
@@ -138,7 +146,11 @@ public sealed class LlamaResponseGenerator : IStreamingResponseGenerator, IDispo
                     try
                     {
                         using var json = await ReadChatResponseAsync(response, cancellationToken);
-                        text = Sanitize(ParseResponse(json.RootElement, out format, out retry));
+                        historyText = Sanitize(ParseResponse(json.RootElement, out format, out retry));
+                        var parsed = ConversationResponseParser.Parse(historyText);
+                        text = parsed.Dialogue;
+                        if (!string.IsNullOrWhiteSpace(parsed.Narration))
+                            await onNarration(parsed.Narration, cancellationToken);
                         if (string.IsNullOrWhiteSpace(text))
                             throw new InvalidDataException("The LLM returned no usable response content.");
                         break;
@@ -162,7 +174,7 @@ public sealed class LlamaResponseGenerator : IStreamingResponseGenerator, IDispo
             _history.Clear();
             _history.AddRange(retained);
             _history.Add(user);
-            _history.Add(new Message("assistant", text));
+            _history.Add(new Message("assistant", historyText ?? text));
             ScheduleHistoryCompression();
             return new Utterance { Id = incoming.Id, Timestamp = DateTimeOffset.UtcNow, Direction = "mouth", Text = text };
         }
@@ -186,7 +198,14 @@ public sealed class LlamaResponseGenerator : IStreamingResponseGenerator, IDispo
 
     public async Task<StreamingGenerationResult> GenerateStreamingAsync(
         Utterance incoming, Func<string, CancellationToken, Task> onSentence, CancellationToken cancellationToken)
+        => await GenerateConversationStreamingAsync(incoming, (_, _) => Task.CompletedTask, onSentence,
+            cancellationToken);
+
+    public async Task<StreamingGenerationResult> GenerateConversationStreamingAsync(
+        Utterance incoming, Func<string, CancellationToken, Task> onNarration,
+        Func<string, CancellationToken, Task> onSentence, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(onNarration);
         ArgumentNullException.ThrowIfNull(onSentence);
         await _gate.WaitAsync(cancellationToken);
         try
@@ -203,7 +222,14 @@ public sealed class LlamaResponseGenerator : IStreamingResponseGenerator, IDispo
                     BeginHumidityTurn(incoming.Text);
                 var tagFilter = _memory?.IsEnabled == true ? _memory.CreateTagFilter() : null;
                 var generated = new StringBuilder();
-                var sentenceBuffer = new StreamingSentenceBuffer();
+                var dialogueBuffer = new StreamingSentenceBuffer();
+                var narrationBuffer = "";
+                var dialogueFragments = new StringBuilder();
+                var responseParser = new ConversationResponseParser(
+                    narration => narrationBuffer = narration,
+                    dialogue => dialogueFragments.Append(dialogue));
+                var emittedDialogueLength = 0;
+                var emittedNarration = false;
                 double? firstTokenMilliseconds = null;
                 double? firstSentenceMilliseconds = null;
                 try
@@ -233,7 +259,16 @@ public sealed class LlamaResponseGenerator : IStreamingResponseGenerator, IDispo
                             return;
                         firstTokenMilliseconds ??= timer.Elapsed.TotalMilliseconds;
                         generated.Append(content);
-                        foreach (var sentence in sentenceBuffer.Append(content))
+                        responseParser.Append(content);
+                        if (!emittedNarration && narrationBuffer.Length > 0)
+                        {
+                            emittedNarration = true;
+                            await onNarration(narrationBuffer, cancellationToken);
+                        }
+                        var dialogueDelta = dialogueFragments.ToString(emittedDialogueLength,
+                            dialogueFragments.Length - emittedDialogueLength);
+                        emittedDialogueLength = dialogueFragments.Length;
+                        foreach (var sentence in dialogueBuffer.Append(dialogueDelta))
                         {
                             firstSentenceMilliseconds ??= timer.Elapsed.TotalMilliseconds;
                             await onSentence(sentence, cancellationToken);
@@ -246,24 +281,47 @@ public sealed class LlamaResponseGenerator : IStreamingResponseGenerator, IDispo
                         generated.Append(trailing);
                         if (trailing.Length > 0)
                         {
-                            foreach (var sentence in sentenceBuffer.Append(trailing))
+                            responseParser.Append(trailing);
+                            if (!emittedNarration && narrationBuffer.Length > 0)
+                            {
+                                emittedNarration = true;
+                                await onNarration(narrationBuffer, cancellationToken);
+                            }
+                            var dialogueDelta = dialogueFragments.ToString(emittedDialogueLength,
+                                dialogueFragments.Length - emittedDialogueLength);
+                            emittedDialogueLength = dialogueFragments.Length;
+                            foreach (var sentence in dialogueBuffer.Append(dialogueDelta))
                             {
                                 firstSentenceMilliseconds ??= timer.Elapsed.TotalMilliseconds;
                                 await onSentence(sentence, cancellationToken);
                             }
                         }
                     }
-                    var remainder = sentenceBuffer.Complete();
+                    var parsed = responseParser.Complete();
+                    if (!emittedNarration && parsed.Narration.Length > 0)
+                        await onNarration(parsed.Narration, cancellationToken);
+                    var finalDialogueDelta = dialogueFragments.ToString(emittedDialogueLength,
+                        dialogueFragments.Length - emittedDialogueLength);
+                    foreach (var sentence in dialogueBuffer.Append(finalDialogueDelta))
+                    {
+                        firstSentenceMilliseconds ??= timer.Elapsed.TotalMilliseconds;
+                        await onSentence(sentence, cancellationToken);
+                    }
+                    var remainder = dialogueBuffer.Complete();
                     if (remainder is not null)
                     {
                         firstSentenceMilliseconds ??= timer.Elapsed.TotalMilliseconds;
                         await onSentence(remainder, cancellationToken);
                     }
-                    if (string.IsNullOrWhiteSpace(generated.ToString()))
+                    if (string.IsNullOrWhiteSpace(generated.ToString()) ||
+                        !SentenceSplitter.ContainsSpeakableText(parsed.Dialogue))
+                    {
+                        generated.Clear();
                         throw new InvalidDataException("The LLM returned no usable response content.");
+                    }
 
-                    var responseUtterance = CreateResponse(incoming, generated.ToString());
-                    SaveHistory(retained, user, responseUtterance.Text);
+                    var responseUtterance = CreateResponse(incoming, parsed.Dialogue);
+                    SaveHistory(retained, user, generated.ToString());
                     LogUsedTags(tagFilter?.UsedTags ?? []);
                     timer.Stop();
                     return new StreamingGenerationResult(responseUtterance,
@@ -273,9 +331,26 @@ public sealed class LlamaResponseGenerator : IStreamingResponseGenerator, IDispo
                 }
                 catch (Exception exception) when (generated.Length > 0)
                 {
-                    SaveHistory(retained, user, generated.ToString());
                     if (exception is OperationCanceledException && cancellationToken.IsCancellationRequested)
                         throw;
+                    SaveHistory(retained, user, generated.ToString());
+                    try
+                    {
+                        var partial = responseParser.Complete();
+                        if (!emittedNarration && partial.Narration.Length > 0)
+                            await onNarration(partial.Narration, cancellationToken);
+                        var partialDialogueDelta = dialogueFragments.ToString(emittedDialogueLength,
+                            dialogueFragments.Length - emittedDialogueLength);
+                        foreach (var sentence in dialogueBuffer.Append(partialDialogueDelta))
+                            await onSentence(sentence, cancellationToken);
+                        var partialRemainder = dialogueBuffer.Complete();
+                        if (partialRemainder is not null)
+                            await onSentence(partialRemainder, cancellationToken);
+                    }
+                    catch (Exception flushException)
+                    {
+                        _log($"Partial response flush failed ({flushException.GetType().Name}).");
+                    }
                     throw new StreamingGenerationException(
                         "Streaming response failed after partial output.", generated.ToString(), exception);
                 }

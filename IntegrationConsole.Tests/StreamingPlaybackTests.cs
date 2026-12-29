@@ -20,6 +20,7 @@ public sealed class StreamingPlaybackTests
     [InlineData(false, false)]
     [InlineData(true, false)]
     [InlineData(false, true)]
+    [InlineData(true, true)]
     public async Task Streaming_PrefetchesBeforePreviousPlaybackCompletesAndKeepsOneGuard(bool failGeneration, bool tagged)
     {
         var directory = Path.Combine(Path.GetTempPath(), "karena-stream-test-" + Guid.NewGuid());
@@ -31,8 +32,8 @@ public sealed class StreamingPlaybackTests
                 """{"intimacy":25,"experienceStage":"familiar","likes":[],"dislikes":[],"shynessInterestBalance":50,"notes":""}""");
             memory = PersonalityMemory.Load(directory);
         }
-        var first = tagged ? "<soft>" + First : First;
-        var second = tagged ? "<soft>" + Second : Second;
+        var first = tagged ? "<soft><flustered>" + First : First;
+        var second = tagged ? "<soft><flustered>" + Second : Second;
         var style = memory?.StyleCaption ?? VoiceSettings.DefaultStyleCaption;
         using var timeout = new CancellationTokenSource(TestTimeout);
         var token = timeout.Token;
