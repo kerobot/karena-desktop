@@ -18,7 +18,7 @@
 
 `ChatApp` は会話ログとテキスト入力を表示する Windows WPF クライアントです。音声入力は引き続き `IntegrationConsole` が担当します。上記の手順で統合コンソールを起動したまま、別の PowerShell で `EAR_SPIKE_API_TOKEN` を同じ値に設定し、`dotnet run --project ChatApp -c Release` を実行してください。テキスト入力も音声入力と同じ脳・文単位の口ストリームを通ります。認証付きの会話 API は既存の `127.0.0.1:9879` だけで待ち受けます。
 
-部屋背景・カレナ画像・表情差分は `%LOCALAPPDATA%\karena-desktop\images` に置くと読み込まれます。ファイル名は `room.png`、`karena.png`、`happy.png`、`blushing.png`、`wateryeyes.png` です。任意で `blink.png` を置くと瞬き差分にも使います。表情差分が無い場合は `karena.png`、さらに画像が無い場合は描画プレースホルダーを使います。呼吸・瞬きは常時動作し、発話中は口の簡易アニメーションを動かします。画像ファイルはリポジトリに追加しないでください。
+部屋背景・カレナ画像・表情差分は `%LOCALAPPDATA%\karena-desktop\images` に置くと読み込まれます。ファイル名は `room.png`、`karena.png`、`happy.png`、`blushing.png`、`wateryeyes.png` です。任意で `blink.png` を置くと瞬き差分にも使います。推奨サイズは背景が 1920×1080 などの 16:9、カレナ画像が透過 PNG の縦長 3:4〜4:5（座り姿全体を含むもの）、表情・瞬き差分がカレナ画像と同じキャンバス・比率で顔の位置と大きさを揃えたものです。背景やキャラクター画像が無い場合はグラデーション背景や描画プレースホルダーを使い、表情差分が無い場合は `karena.png` にフォールバックします。呼吸・瞬きは常時動作し、発話中は口の簡易アニメーションを動かします。画像ファイルはリポジトリに追加しないでください。
 
 認証トークンは既定で `EAR_SPIKE_API_TOKEN`、API URL は `http://127.0.0.1:9879/` です。URL を `KARENA_CHAT_API_URL` で変更する場合も loopback HTTP 以外には接続しません。画面には親密度・湿度と、ログの地の文／会話部／けろの発話を分けて表示します。
 
