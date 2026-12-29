@@ -151,6 +151,37 @@ public sealed class LlamaResponseGeneratorTests
     }
 
     [Fact]
+    public async Task StreamingTagsChangeHumidityBeforeFirstSentenceAndNextTurnResetsIt()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "karena-memory-test-" + Guid.NewGuid());
+        Directory.CreateDirectory(directory);
+        try
+        {
+            File.WriteAllText(Path.Combine(directory, "state.json"),
+                """{"intimacy":0,"experienceStage":"close"}""");
+            var memory = PersonalityMemory.Load(directory);
+            var handler = new FakeServer();
+            handler.StreamResponses.Enqueue(
+                "data: {\"choices\":[{\"delta\":{\"content\":\"<bre\"}}]}\n\n" +
+                "data: {\"choices\":[{\"delta\":{\"content\":\"athy>一緒にいるととても安心するよ。\"}}]}\n\n" +
+                "data: [DONE]\n\n");
+            using var generator = new LlamaResponseGenerator("llm-test", client: new HttpClient(handler),
+                memory: memory, historyCompressionEnabled: false);
+            string? firstStyle = null;
+            var result = await generator.GenerateStreamingAsync(Incoming("こんにちは"), (_, _) =>
+            {
+                firstStyle ??= memory.StyleCaption;
+                return Task.CompletedTask;
+            }, CancellationToken.None);
+            Assert.StartsWith("<breathy>", result.Response.Text);
+            Assert.Equal(PersonalityMemory.HumidityConfiguration.Default.Levels[2].StyleCaption, firstStyle);
+            await generator.GenerateAsync(Incoming("おはよう"), CancellationToken.None);
+            Assert.Equal("normal", memory.CurrentHumidityLevel);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [Fact]
     public async Task StreamingFailurePreservesPartialHistoryAndDoesNotSendLaterSentences()
     {
         var handler = new FakeServer();
@@ -199,7 +230,7 @@ public sealed class LlamaResponseGeneratorTests
         {
             _ = PersonalityMemory.Load(directory);
             File.WriteAllText(Path.Combine(directory, "state.json"),
-                """{"intimacy":24,"experienceStage":"familiar","likes":[],"dislikes":[],"shynessInterestBalance":50,"notes":""}""");
+                """{"intimacy":1,"experienceStage":"familiar","likes":[],"dislikes":[],"shynessInterestBalance":50,"notes":""}""");
             var memory = PersonalityMemory.Load(directory);
             var handler = new FakeServer();
             handler.ChatResponses.Enqueue(Completion("うれしいよ！"));
@@ -225,7 +256,7 @@ public sealed class LlamaResponseGeneratorTests
 
             Assert.Contains("一緒に紅茶を飲む約束", File.ReadAllText(Path.Combine(directory, "summaries.jsonl")));
             using var state = JsonDocument.Parse(File.ReadAllText(Path.Combine(directory, "state.json")));
-            Assert.Equal(25, state.RootElement.GetProperty("intimacy").GetInt32());
+            Assert.Equal(2, state.RootElement.GetProperty("intimacy").GetInt32());
             Assert.Equal("close", state.RootElement.GetProperty("experienceStage").GetString());
             Assert.Equal(51, state.RootElement.GetProperty("shynessInterestBalance").GetInt32());
             Assert.Equal("shy", memory.CurrentHumidityLevel);

@@ -22,6 +22,7 @@ public sealed class MouthClient : IDisposable
     private readonly ConsoleVoiceMode _voiceMode;
     private readonly Action<string> _log;
     private readonly string? _styleCaption;
+    private readonly Func<string?>? _styleCaptionProvider;
     private static readonly JsonSerializerOptions RequestJsonOptions = new(JsonSerializerDefaults.Web)
     {
         Encoder = JavaScriptEncoder.Default
@@ -31,7 +32,7 @@ public sealed class MouthClient : IDisposable
 
     public MouthClient(string token, Uri? baseAddress = null, HttpClient? httpClient = null,
         ConsoleVoiceMode voiceMode = ConsoleVoiceMode.Fixed, Action<string>? log = null,
-        string? styleCaption = null)
+        string? styleCaption = null, Func<string?>? styleCaptionProvider = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(token);
         if (!Enum.IsDefined(voiceMode)) throw new ArgumentOutOfRangeException(nameof(voiceMode));
@@ -45,6 +46,7 @@ public sealed class MouthClient : IDisposable
         _voiceMode = voiceMode;
         _log = log ?? (message => ConsoleLog.Write("mouth", message, ConsoleColor.DarkMagenta));
         _styleCaption = styleCaption;
+        _styleCaptionProvider = styleCaptionProvider;
     }
 
     public async Task<bool> IsSpeakingAsync(CancellationToken cancellationToken)
@@ -63,11 +65,12 @@ public sealed class MouthClient : IDisposable
         Guid id, DateTimeOffset timestamp, string text, CancellationToken cancellationToken)
     {
         using var request = CreateRequest(HttpMethod.Post, new Uri(_baseAddress, "speak"));
+        var styleCaption = _styleCaptionProvider?.Invoke() ?? _styleCaption ?? VoiceSettings.DefaultStyleCaption;
         var body = _voiceMode == ConsoleVoiceMode.Fixed
             ? new SpeakRequest(id, timestamp, text, VoiceSettings.DefaultVoiceCaption,
-                _styleCaption ?? VoiceSettings.DefaultStyleCaption, VoiceSettings.DefaultSeed)
+                styleCaption, VoiceSettings.DefaultSeed)
             : new SpeakRequest(id, timestamp, text, VoiceSettings.DefaultVoiceCaption,
-                _styleCaption ?? VoiceSettings.DefaultStyleCaption, RandomSeed: true);
+                styleCaption, RandomSeed: true);
         var json = JsonSerializer.Serialize(body, RequestJsonOptions);
         request.Content = new StringContent(json, Encoding.UTF8, "application/json");
         _log($"POST /speak request {json}");
@@ -88,11 +91,12 @@ public sealed class MouthClient : IDisposable
         if (!await enumerator.MoveNextAsync())
             throw new InvalidDataException("Streaming response produced no speech.");
         using var request = CreateRequest(HttpMethod.Post, new Uri(_baseAddress, "speak"));
+        var styleCaption = _styleCaptionProvider?.Invoke() ?? _styleCaption ?? VoiceSettings.DefaultStyleCaption;
         var first = _voiceMode == ConsoleVoiceMode.Fixed
             ? new SpeakRequest(id, DateTimeOffset.UtcNow, enumerator.Current, VoiceSettings.DefaultVoiceCaption,
-                _styleCaption ?? VoiceSettings.DefaultStyleCaption, VoiceSettings.DefaultSeed)
+                styleCaption, VoiceSettings.DefaultSeed)
             : new SpeakRequest(id, DateTimeOffset.UtcNow, enumerator.Current, VoiceSettings.DefaultVoiceCaption,
-                _styleCaption ?? VoiceSettings.DefaultStyleCaption, RandomSeed: true);
+                styleCaption, RandomSeed: true);
         request.Content = new SentenceStreamContent(first, enumerator, _log);
         using var response = await _httpClient.SendAsync(request, cancellationToken);
         response.EnsureSuccessStatusCode();

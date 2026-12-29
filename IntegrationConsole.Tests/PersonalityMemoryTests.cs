@@ -17,7 +17,7 @@ public sealed class PersonalityMemoryTests
 
             File.WriteAllText(Path.Combine(directory, "personality.txt"), "編集した人格");
             File.WriteAllText(Path.Combine(directory, "state.json"),
-                """{"intimacy":60,"experienceStage":"close","likes":["紅茶"],"dislikes":["大きな音"],"shynessInterestBalance":45,"notes":"約束を守る"}""");
+                """{"intimacy":4,"experienceStage":"close","likes":["紅茶"],"dislikes":["大きな音"],"shynessInterestBalance":45,"notes":"約束を守る"}""");
             File.WriteAllText(Path.Combine(directory, "summaries.jsonl"),
                 JsonSerializer.Serialize(new PersonalityMemory.MemorySummary(
                     new DateTimeOffset(2026, 12, 28, 0, 0, 0, TimeSpan.Zero), "一緒に紅茶を飲む約束をした。")) +
@@ -36,6 +36,116 @@ public sealed class PersonalityMemoryTests
         {
             Directory.Delete(directory, recursive: true);
         }
+    }
+
+    [Theory]
+    [InlineData(0, "normal")]
+    [InlineData(1, "normal")]
+    [InlineData(2, "shy")]
+    [InlineData(4, "warm")]
+    [InlineData(8, "maximum")]
+    public void SelectsBaselineAtDefaultThresholds(int intimacy, string expected)
+    {
+        var directory = CreateDirectory();
+        try
+        {
+            File.WriteAllText(Path.Combine(directory, "state.json"),
+                JsonSerializer.Serialize(new { intimacy, experienceStage = "bonded" }));
+            var memory = PersonalityMemory.Load(directory);
+            memory.BeginHumidityTurn("今日はいい天気だね！");
+            Assert.Equal(expected, memory.CurrentHumidityLevel);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [Fact]
+    public void SceneUsesStageContextAndTagsThenReturnsToBaseline()
+    {
+        var directory = CreateDirectory();
+        try
+        {
+            File.WriteAllText(Path.Combine(directory, "state.json"),
+                """{"intimacy":0,"experienceStage":"close"}""");
+            var logs = new List<string>();
+            var memory = PersonalityMemory.Load(directory, log: logs.Add);
+            memory.BeginHumidityTurn("抱きしめて");
+            Assert.Equal("warm", memory.CurrentHumidityLevel);
+            Assert.Equal("<breathy>うん", memory.FilterResponse("<breathy>うん<unknown>", out _));
+            memory.BeginHumidityTurn("そのまま", "抱きしめて", "<breathy>うん");
+            Assert.Equal("warm", memory.CurrentHumidityLevel);
+            memory.BeginHumidityTurn("今日は楽しかった！");
+            Assert.Equal("normal", memory.CurrentHumidityLevel);
+            var filter = memory.CreateTagFilter();
+            Assert.Equal("", filter.Append("<bre"));
+            Assert.Equal("<breathy>うん", filter.Append("athy>うん"));
+            Assert.Equal("warm", memory.CurrentHumidityLevel);
+            Assert.Equal("<soft>うん", filter.Append("<soft>うん"));
+            Assert.Equal("warm", memory.CurrentHumidityLevel);
+            memory.BeginHumidityTurn("おはよう！");
+            Assert.Equal("normal", memory.CurrentHumidityLevel);
+            Assert.Contains(logs, entry => entry.Contains("scene strength 2") && entry.Contains("scene"));
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [Fact]
+    public void NewStageLimitsSceneAndInvalidInputFallsBackToBaseline()
+    {
+        var directory = CreateDirectory();
+        try
+        {
+            var logs = new List<string>();
+            var memory = PersonalityMemory.Load(directory, log: logs.Add);
+            memory.BeginHumidityTurn("キスして");
+            Assert.Equal("shy", memory.CurrentHumidityLevel);
+            Assert.Equal("うん", memory.FilterResponse("<moan>うん", out _));
+            memory.BeginHumidityTurn(null);
+            Assert.Equal("normal", memory.CurrentHumidityLevel);
+            Assert.Contains(logs, entry => entry.Contains("fallback") && entry.Contains("scene strength 0"));
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("false")]
+    public void SceneCanBeDisabledThroughEnvironment(string setting)
+    {
+        var directory = CreateDirectory();
+        try
+        {
+            File.WriteAllText(Path.Combine(directory, "state.json"),
+                """{"intimacy":2,"experienceStage":"bonded"}""");
+            var memory = PersonalityMemory.FromEnvironment(key => key switch
+            {
+                "INTEGRATION_MEMORY_DIR" => directory,
+                "INTEGRATION_HUMIDITY_SCENE" => setting,
+                _ => null
+            });
+            memory.BeginHumidityTurn("キスして");
+            Assert.Equal("shy", memory.CurrentHumidityLevel);
+            Assert.Equal("うん", memory.FilterResponse("<moan>うん<unknown>", out _));
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [Fact]
+    public void CustomHumidityLevelsAndTagsRemainEditable()
+    {
+        var directory = CreateDirectory();
+        try
+        {
+            File.WriteAllText(Path.Combine(directory, "state.json"),
+                """{"intimacy":5,"experienceStage":"bonded"}""");
+            File.WriteAllText(Path.Combine(directory, "humidity.json"),
+                """{"levels":[{"name":"base","minimumIntimacy":0,"styleCaption":"明るく","maximumTagStrength":0},{"name":"custom","minimumIntimacy":5,"styleCaption":"特別に","maximumTagStrength":3}],"tagStrengths":{"<moan>":3}}""");
+            var memory = PersonalityMemory.Load(directory);
+            memory.BeginHumidityTurn("こんにちは");
+            Assert.Equal("custom", memory.CurrentHumidityLevel);
+            Assert.Equal("特別に", memory.StyleCaption);
+            Assert.Equal("<moan>うん", memory.FilterResponse("<moan>うん<unknown>", out _));
+        }
+        finally { Directory.Delete(directory, recursive: true); }
     }
 
     [Fact]

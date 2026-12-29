@@ -70,6 +70,7 @@ public sealed class LlamaResponseGenerator : IStreamingResponseGenerator, IDispo
         try
         {
             var user = new Message("user", incoming.Text);
+            BeginHumidityTurn(incoming.Text);
             var image = LookRequest.IsMatch(incoming.Text) ? await CaptureAsync(cancellationToken) : null;
             var retained = new List<Message>(_history);
             object[] requestMessages;
@@ -151,7 +152,10 @@ public sealed class LlamaResponseGenerator : IStreamingResponseGenerator, IDispo
             }
 
             if (text is null)
+            {
+                _memory?.BeginHumidityTurn(null);
                 return new Utterance { Id = incoming.Id, Timestamp = DateTimeOffset.UtcNow, Direction = "mouth", Text = FallbackResponse };
+            }
 
             _history.Clear();
             _history.AddRange(retained);
@@ -186,6 +190,7 @@ public sealed class LlamaResponseGenerator : IStreamingResponseGenerator, IDispo
         try
         {
             var user = new Message("user", incoming.Text);
+            BeginHumidityTurn(incoming.Text);
             var image = LookRequest.IsMatch(incoming.Text) ? await CaptureAsync(cancellationToken) : null;
             var retained = new List<Message>(_history);
             var requestMessages = await PrepareMessagesAsync(incoming, user, image, retained, cancellationToken);
@@ -280,6 +285,7 @@ public sealed class LlamaResponseGenerator : IStreamingResponseGenerator, IDispo
             }
 
             var fallback = CreateResponse(incoming, FallbackResponse);
+            _memory?.BeginHumidityTurn(null);
             await onSentence(FallbackResponse, cancellationToken);
             timer.Stop();
             return new StreamingGenerationResult(fallback, timer.Elapsed.TotalMilliseconds,
@@ -326,6 +332,14 @@ public sealed class LlamaResponseGenerator : IStreamingResponseGenerator, IDispo
         _history.Add(user);
         _history.Add(new Message("assistant", text));
         ScheduleHistoryCompression();
+    }
+
+    private void BeginHumidityTurn(string text)
+    {
+        var recentUser = _history.LastOrDefault(message => message.Role == "user")?.Content;
+        var recentResponse = _history.LastOrDefault(message => message.Role == "assistant" &&
+            !message.Content.StartsWith(CompressedHistoryPrefix, StringComparison.Ordinal))?.Content;
+        _memory?.BeginHumidityTurn(text, recentUser, recentResponse);
     }
 
     private static Utterance CreateResponse(Utterance incoming, string text) => new()

@@ -92,7 +92,7 @@ catch (ArgumentException exception)
     return 2;
 }
 using var mouth = new MouthClient(mouthToken, new Uri(mouthUrl), voiceMode: voiceMode,
-    styleCaption: memory.StyleCaption);
+    styleCaptionProvider: () => memory.StyleCaption);
 ConsoleLog.Write("voice", $"Voice mode: {voiceMode.ToString().ToLowerInvariant()}.",
     voiceMode == ConsoleVoiceMode.Fixed ? ConsoleColor.Green : ConsoleColor.Yellow);
 using var shutdown = new CancellationTokenSource();
