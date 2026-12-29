@@ -119,6 +119,66 @@ public sealed class StreamingPlaybackTests
         }
     }
 
+    [Fact]
+    public async Task Streaming_UsesSceneStyleAtFirstPlayback()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "karena-memory-test-" + Guid.NewGuid());
+        Directory.CreateDirectory(directory);
+        using var timeout = new CancellationTokenSource(TestTimeout);
+        var token = timeout.Token;
+        using var guard = new SpeechActivityGuard(_ => { });
+        var tts = new ControlledTts();
+        var player = new ControlledPlayer();
+        await using var queue = new SpeechPlaybackQueue(tts, player, guard, log: _ => { });
+        await using var app = MouthApi.Create(queue, guard, "test-token");
+        try
+        {
+            File.WriteAllText(Path.Combine(directory, "state.json"),
+                """{"intimacy":0,"experienceStage":"close"}""");
+            var memory = PersonalityMemory.Load(directory);
+            await app.StartAsync(token);
+            using var mouth = new MouthClient("test-token", log: _ => { },
+                styleCaptionProvider: () => memory.StyleCaption);
+            using var brain = new StreamingBrain();
+            using var generator = new LlamaResponseGenerator("brain-test", client: new HttpClient(brain),
+                memory: memory, log: _ => { }, historyCompressionEnabled: false);
+            var incoming = new Utterance { Id = Guid.NewGuid(), Direction = "ear", Text = "甘えたい" };
+            var sentences = Channel.CreateUnbounded<string>();
+            var generation = generator.GenerateStreamingAsync(incoming,
+                (sentence, ct) => sentences.Writer.WriteAsync(sentence, ct).AsTask(), token);
+            var playback = mouth.SpeakStreamingAsync(incoming.Id, sentences.Reader.ReadAllAsync(token), token);
+            try
+            {
+                await brain.SendDeltaAsync("<breathy>" + First, token);
+                await player.FirstStarted.Task.WaitAsync(token);
+                Assert.Equal(memory.StyleCaption, Assert.Single(tts.Settings)!.StyleCaption);
+                Assert.Equal("warm", memory.CurrentHumidityLevel);
+                Assert.Equal(VoiceSettings.DefaultSeed, tts.Settings[0]!.Seed);
+                Assert.False(generation.IsCompleted);
+                await brain.SendRawAsync("data: [DONE]\n\n", token);
+                await brain.CompleteAsync();
+                await generation;
+                sentences.Writer.TryComplete();
+                player.ReleaseFirst.TrySetResult();
+                await playback.WaitAsync(token);
+            }
+            finally
+            {
+                sentences.Writer.TryComplete();
+                player.ReleaseFirst.TrySetResult();
+                await brain.CompleteAsync();
+                timeout.Cancel();
+                try { await generation; } catch { }
+                try { await playback; } catch { }
+            }
+        }
+        finally
+        {
+            await app.StopAsync(CancellationToken.None);
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     private sealed class StreamingBrain : HttpMessageHandler
     {
         private readonly Pipe _pipe = new();

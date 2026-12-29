@@ -77,6 +77,24 @@ public sealed class MouthClientTests
         Assert.Equal(VoiceSettings.DefaultSeed, request.RootElement.GetProperty("seed").GetUInt64());
     }
 
+    [Fact]
+    public async Task SpeakAsync_UsesCurrentStyleForEachRequest()
+    {
+        var style = "明るく話す。";
+        using var handler = new SpeakHandler();
+        using var client = new MouthClient("test-token", httpClient: new HttpClient(handler),
+            styleCaptionProvider: () => style, log: _ => { });
+        await client.SpeakAsync(Guid.NewGuid(), DateTimeOffset.UtcNow, "こんにちは", CancellationToken.None);
+        using (var first = JsonDocument.Parse(handler.Body!))
+            Assert.Equal(style, first.RootElement.GetProperty("styleCaption").GetString());
+        style = "親密に話す。";
+        await client.SpeakAsync(Guid.NewGuid(), DateTimeOffset.UtcNow, "うん", CancellationToken.None);
+        using var second = JsonDocument.Parse(handler.Body!);
+        Assert.Equal(style, second.RootElement.GetProperty("styleCaption").GetString());
+        Assert.Equal(VoiceSettings.DefaultSeed, second.RootElement.GetProperty("seed").GetUInt64());
+        Assert.Equal(VoiceSettings.DefaultVoiceCaption, second.RootElement.GetProperty("voiceCaption").GetString());
+    }
+
     private sealed class SpeakHandler : HttpMessageHandler
     {
         public string? Path { get; private set; }

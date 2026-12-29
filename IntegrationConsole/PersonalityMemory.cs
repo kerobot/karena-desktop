@@ -23,6 +23,10 @@ public sealed class PersonalityMemory
     private readonly List<MemorySummary> _summaries;
     private readonly string _persona;
     private RelationshipState _state;
+    private readonly bool _sceneEnabled;
+    private int _sceneStrength;
+    private int _contextStrength;
+    private bool _estimatingScene;
 
     public bool IsEnabled { get; }
     public string CurrentHumidityLevel => CurrentHumidity.Name;
@@ -32,7 +36,8 @@ public sealed class PersonalityMemory
     public string DirectoryPath => _directory;
 
     private PersonalityMemory(string directory, int summaryCount, Action<string> log, bool enabled,
-        string persona, RelationshipState state, HumidityConfiguration humidity, List<MemorySummary> summaries)
+        string persona, RelationshipState state, HumidityConfiguration humidity, List<MemorySummary> summaries,
+        bool sceneEnabled)
     {
         _directory = directory;
         _summaryCount = summaryCount;
@@ -43,10 +48,11 @@ public sealed class PersonalityMemory
         _tagStrengths = humidity.TagStrengths;
         _humidityLevels = humidity.Levels.OrderBy(level => level.MinimumIntimacy).ToList();
         _summaries = summaries;
+        _sceneEnabled = sceneEnabled;
     }
 
     public static PersonalityMemory Load(string directory, int summaryCount = 3, Action<string>? log = null,
-        bool enabled = true)
+        bool enabled = true, bool sceneEnabled = true)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(directory);
         if (summaryCount is < 0 or > 20)
@@ -54,7 +60,7 @@ public sealed class PersonalityMemory
         var writeLog = log ?? (_ => { });
         if (!enabled)
             return new PersonalityMemory(directory, summaryCount, writeLog, false, DefaultPersona,
-                RelationshipState.Default, HumidityConfiguration.Default, []);
+                RelationshipState.Default, HumidityConfiguration.Default, [], sceneEnabled);
 
         Directory.CreateDirectory(directory);
         var persona = ReadText(Path.Combine(directory, "personality.txt"), DefaultPersona, writeLog,
@@ -66,7 +72,8 @@ public sealed class PersonalityMemory
             writeLog, "Default humidity configuration created.");
         humidity = NormalizeHumidity(humidity);
         var summaries = ReadSummaries(Path.Combine(directory, "summaries.jsonl"), writeLog);
-        return new PersonalityMemory(directory, summaryCount, writeLog, true, persona, state, humidity, summaries);
+        return new PersonalityMemory(directory, summaryCount, writeLog, true, persona, state, humidity, summaries,
+            sceneEnabled);
     }
 
     public static PersonalityMemory FromEnvironment(Func<string, string?> get, Action<string>? log = null)
@@ -81,7 +88,10 @@ public sealed class PersonalityMemory
             (!int.TryParse(countText, out var parsedCount) || parsedCount is < 0 or > 20))
             throw new ArgumentException("INTEGRATION_MEMORY_SUMMARY_COUNT must be an integer between 0 and 20.");
         var summaryCount = countText is null ? 3 : int.Parse(countText);
-        return Load(directory, summaryCount, log, enabled);
+        var sceneSetting = get("INTEGRATION_HUMIDITY_SCENE");
+        var sceneEnabled = !string.Equals(sceneSetting, "0", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(sceneSetting, "false", StringComparison.OrdinalIgnoreCase);
+        return Load(directory, summaryCount, log, enabled, sceneEnabled);
     }
 
     public string FilterResponse(string text, out IReadOnlyList<string> usedTags)
@@ -91,13 +101,68 @@ public sealed class PersonalityMemory
             usedTags = [];
             return text;
         }
-        var filter = new ResponseTagFilter(_tagStrengths, GetMaximumTagStrength());
+        var filter = CreateTagFilter();
         var filtered = filter.Append(text) + filter.Complete();
         usedTags = filter.UsedTags;
         return filtered;
     }
 
-    public ResponseTagFilter CreateTagFilter() => new(_tagStrengths, GetMaximumTagStrength());
+    public ResponseTagFilter CreateTagFilter() => new(_tagStrengths, GetMaximumTagStrength, ObserveTag);
+
+    public void BeginHumidityTurn(string? utterance, string? recentUser = null, string? recentResponse = null)
+    {
+        _contextStrength = 0;
+        _sceneStrength = 0;
+        _estimatingScene = IsEnabled && _sceneEnabled && !string.IsNullOrWhiteSpace(utterance);
+        if (_estimatingScene)
+        {
+            _contextStrength = ContextStrength(utterance!);
+            if (Regex.IsMatch(utterance!, @"^\s*(?:もっと|続けて|そのまま|もう一度)[、。！？!?…\s]*$", RegexOptions.CultureInvariant))
+            {
+                _contextStrength = Math.Max(_contextStrength, ContextStrength(recentUser ?? ""));
+                foreach (var tag in _tagStrengths)
+                    if (recentResponse?.Contains(tag.Key, StringComparison.Ordinal) == true)
+                        _contextStrength = Math.Max(_contextStrength, tag.Value);
+            }
+            UpdateScene(_contextStrength);
+        }
+        LogHumidity(string.IsNullOrWhiteSpace(utterance) && _sceneEnabled ? "fallback" : "baseline");
+    }
+
+    private static int ContextStrength(string text)
+    {
+        if (Regex.IsMatch(text, @"(?:キスして|口づけして)", RegexOptions.CultureInvariant)) return 3;
+        if (Regex.IsMatch(text, @"(?:抱きしめて|抱きしめたい|ぎゅっとして|くっつきたい)", RegexOptions.CultureInvariant)) return 2;
+        if (Regex.IsMatch(text, @"(?:甘えたい|甘えて|そばにいて|手をつなぎたい|手をつないで)", RegexOptions.CultureInvariant)) return 1;
+        return 0;
+    }
+
+    private void ObserveTag(int strength)
+    {
+        if (!_estimatingScene || strength <= 0 || strength > _contextStrength + 1)
+            return;
+        var previous = _sceneStrength;
+        UpdateScene(Math.Max(_contextStrength, strength));
+        if (_sceneStrength != previous)
+            LogHumidity("scene");
+    }
+
+    private void UpdateScene(int strength)
+    {
+        var stage = Array.IndexOf(RelationshipStages, _state.ExperienceStage);
+        _sceneStrength = Math.Max(_sceneStrength,
+            Math.Min(strength, Math.Clamp(stage + 1, 1, 3)));
+    }
+
+    private void LogHumidity(string reason)
+    {
+        if (!IsEnabled)
+            return;
+        var baseline = BaselineHumidity;
+        if (reason != "fallback")
+            reason = CurrentHumidity != baseline ? "scene" : "baseline";
+        _log($"Humidity {CurrentHumidity.Name}: {reason}; scene strength {_sceneStrength}; baseline {baseline.Name}.");
+    }
 
     public async Task SaveConversationAsync(
         Func<string, CancellationToken, Task<string>> summarize, CancellationToken cancellationToken)
@@ -169,8 +234,11 @@ public sealed class PersonalityMemory
 
     private int GetMaximumTagStrength() => CurrentHumidity.MaximumTagStrength;
 
-    private HumidityLevel CurrentHumidity =>
+    private HumidityLevel BaselineHumidity =>
         _humidityLevels.LastOrDefault(item => item.MinimumIntimacy <= _state.Intimacy) ?? _humidityLevels[0];
+
+    private HumidityLevel CurrentHumidity => _humidityLevels[Math.Max(
+        _humidityLevels.IndexOf(BaselineHumidity), Math.Min(_sceneStrength, _humidityLevels.Count - 1))];
 
     private static async Task WriteJsonAsync<T>(string path, T value, CancellationToken cancellationToken)
     {
@@ -374,14 +442,15 @@ public sealed class PersonalityMemory
         public static HumidityConfiguration Default { get; } = new(
         [
             new("normal", 0, "明るく元気に、親しみを込めて話す。", 0),
-            new("shy", 25, "明るさを保ちつつ、少し照れた柔らかさを混ぜる。", 1),
-            new("warm", 50, "親しみと好意を込め、自然に甘く柔らかく話す。", 2),
-            new("maximum", 75, "好意と安心感を込めて、親密で柔らかく話す。", 3)
+            new("shy", 2, "明るさを保ちつつ、少し照れた柔らかさを混ぜる。", 1),
+            new("warm", 4, "親しみと好意を込め、自然に甘く柔らかく話す。", 2),
+            new("maximum", 8, "好意と安心感を込めて、親密で柔らかく話す。", 3)
         ],
         new Dictionary<string, int>(StringComparer.Ordinal)
         {
             ["<bright>"] = 0, ["<soft>"] = 1, ["<shy>"] = 1, ["<whisper>"] = 2,
-            ["</whisper>"] = 2, ["<breath>"] = 2, ["<sigh>"] = 2, ["<flustered>"] = 3
+            ["</whisper>"] = 2, ["<breath>"] = 2, ["<sigh>"] = 2, ["<breathy>"] = 2,
+            ["<trembling>"] = 2, ["<flustered>"] = 3, ["<moan>"] = 3, ["<panting>"] = 3
         });
     }
 
@@ -392,16 +461,19 @@ public sealed class PersonalityMemory
 public sealed class ResponseTagFilter
 {
     private readonly IReadOnlyDictionary<string, int> _allowedTags;
-    private readonly int _maximumStrength;
+    private readonly Func<int> _maximumStrength;
+    private readonly Action<int> _observeTag;
     private readonly List<string> _usedTags = [];
     private readonly StringBuilder _candidate = new();
     private char _closing;
     private char _opening;
 
-    internal ResponseTagFilter(IReadOnlyDictionary<string, int> allowedTags, int maximumStrength)
+    internal ResponseTagFilter(IReadOnlyDictionary<string, int> allowedTags, Func<int> maximumStrength,
+        Action<int> observeTag)
     {
         _allowedTags = allowedTags;
         _maximumStrength = maximumStrength;
+        _observeTag = observeTag;
     }
 
     public IReadOnlyList<string> UsedTags => _usedTags;
@@ -428,10 +500,14 @@ public sealed class ResponseTagFilter
                 else if (character == _closing)
                 {
                     var tag = _candidate.ToString();
-                    if (_allowedTags.TryGetValue(tag, out var strength) && strength <= _maximumStrength)
+                    if (_allowedTags.TryGetValue(tag, out var strength))
                     {
-                        output.Append(tag);
-                        _usedTags.Add(tag);
+                        _observeTag(strength);
+                        if (strength <= _maximumStrength())
+                        {
+                            output.Append(tag);
+                            _usedTags.Add(tag);
+                        }
                     }
                     ClearCandidate();
                 }
