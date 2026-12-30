@@ -6,7 +6,7 @@
 
 | 構成 | 推奨設定・動作 |
 |---|---|
-| 音声合成 | 公式 Irodori TTS を `127.0.0.1` で起動し、MouthSpike は `127.0.0.1:8088` の `irodori-tts` / `karena` を使用 |
+| 音声合成 | 公式 Irodori TTS を `127.0.0.1:8088` で起動し、MouthSpike からローカル指定の voice を選択 |
 | ローカル LLM | Vulkan 対応 `llama-server` と IQ3_M GGUF。起動時に `--n-cpu-moe 24` を指定 |
 | 発話 | 生成・音声再生とも文単位ストリーミングが既定で有効 |
 | メモリ | 入室時に「記憶をリセットして始める」を選ぶと、関係性 state・要約・プロセス内履歴をリセット（設定ファイルは保持） |
@@ -18,57 +18,191 @@
 
 主な操作画面はブラウザーです。WPF は比較用の別クライアントであり、イベントストリームは同時に1クライアントだけ接続できます。
 
-## 統合アプリの起動
+## Windows ローカル PC の構築と順次起動
 
-Windows 11、.NET 10 SDK、音声/LLM ランタイムに対応する Vulkan ドライバー、ローカルに用意したモデルファイルを使用します。モデル、トークン、生成画像、実行時メモリはリポジトリに入れないでください。
+以下は Windows 11 x64 で、上から順に構築して会話を始める手順です。ローカルサービスはすべて `127.0.0.1` に限定し、トークン認証を維持してください。モデル、音声、画像、設定、メモリはこのリポジトリに置かないでください。
 
-1. シークレット管理等を使って、プロセス環境に `EAR_SPIKE_API_TOKEN`、`MOUTH_SPIKE_API_TOKEN`、`IRODORI_TTS_TOKEN`、`LLAMA_API_KEY`、`SILERO_VAD_MODEL`、`WHISPER_MODEL` を設定します。カメラを使う場合だけ `EYE_SPIKE_TOKEN` も設定します。トークンの値をコマンド履歴やログに残さないでください。
-2. 公式 Irodori TTS サーバーを `127.0.0.1` のみに bind して起動し、bearer-token 認証を有効にします。続けて[公式 TTS の環境変数](#公式-irodori-tts-推奨構成)を設定し、MouthSpike を起動します。サーバー自体の起動手順は信頼できる配布元の同梱ドキュメントに従ってください。
+### 1. 前提条件とツール
 
-   ```powershell
-   dotnet run --project MouthSpike -c Release -- --serve
-   ```
+- Windows 11 x64、使用する AMD/NVIDIA GPU のメーカー提供 Vulkan ドライバー、マイクと再生デバイス。カメラは任意です。実機 GPU・ドライバーでの動作は別途確認してください。
+- .NET 10 SDK x64、Git、PowerShell 7。
+- Python 3.12 以上と `uv` は[公式の uv 手順](https://docs.astral.sh/uv/getting-started/installation/)から導入し、`python --version` と `uv --version` を確認します。
+- Vulkan backend 対応の Windows `llama-server` バイナリ。[llama.cpp の公式 Releases](https://github.com/ggml-org/llama.cpp/releases)から入手し、選んだバイナリで `llama-server --version` が成功することを確認します。必要なら Vulkan backend を有効にしたビルドを用意してください。
+- 公式 [Irodori-TTS-Server](https://github.com/Aratako/Irodori-TTS-Server) をローカル Python で実行する場合は Python 3.12 以上と `uv`。この Windows 構成では上流が案内する `cpu` backend を使います（同サーバーの AMD ROCm 手順は Linux 向け）。初回起動時に既定の Irodori-TTS v5-Small model と tokenizer が Hugging Face から取得されます。取得元・ライセンス・必要なディスク容量を事前に確認してください。
+- Silero VAD と Whisper のモデル。カメラを使った画像理解は任意で、別途 llama.cpp 互換の画像 projector が必要です。
 
-3. ローカル環境に合う IQ3_M 形式の GGUF を使って `llama-server` を起動します。推奨コマンドは[ローカル LLM](#ローカル-llm)を参照してください。
-4. 統合実行部を起動します。
+### 2. アプリとモデルの配置
 
-   ```powershell
-   dotnet run --project IntegrationConsole -c Release
-   ```
-
-   認証付き Web UI/API とマイク処理が起動し、IntegrationConsole 動作中はマイク入力を継続取得します。使用中表示で状態を確認できます。ブラウザーで `http://127.0.0.1:9879/` を開き、入室画面で `EAR_SPIKE_API_TOKEN` を入力します。マイクのミュート切り替えは `Ctrl+Shift+F9`。グローバルホットキーが使えない場合はコンソールにフォーカスして `M` を押します。音声は保存しません。終了は Ctrl+C です。
-5. カメラを一度取得する場合は `EyeSpike` の画面でカメラを ON にし、`dotnet run --project IntegrationConsole -c Release -- --capture-eye` を実行します。このコマンドは画像をメモリ内に保持し、表示・記録・保存しません。
-
-### 公式 Irodori TTS（推奨構成）
-
-推奨する公式サーバー接続のため、MouthSpike 起動前に次の環境変数を設定します。
+アプリのソースは任意の作業ディレクトリ、モデルとユーザーデータは `%LOCALAPPDATA%\karena-desktop` 以下に置きます。次の例は初回取得・配置先を作ります。
 
 ```powershell
+$repo = Join-Path $HOME "src\karena-desktop"
+New-Item -ItemType Directory -Force (Split-Path $repo) | Out-Null
+git clone https://github.com/kerobot/karena-desktop.git $repo
+Set-Location $repo
+$localRoot = Join-Path $env:LOCALAPPDATA "karena-desktop"
+$models = Join-Path $localRoot "models"
+New-Item -ItemType Directory -Force `
+    (Join-Path $models "brain"), (Join-Path $models "ear"), `
+    (Join-Path $localRoot "images") | Out-Null
+dotnet --version
+dotnet build IntegrationConsole -c Release
+```
+
+`dotnet --version` は `10.x` を示す必要があります。モデルを配布元の説明に従って取得し、以下のパスへ手動で置きます。アプリはこれらを自動取得しません。
+
+| 用途 | 配置先の例 | 内容 |
+|---|---|---|
+| 脳 | `%LOCALAPPDATA%\karena-desktop\models\brain\<model>.gguf` | 使用許諾と hash を確認した IQ3_M 量子化 GGUF |
+| Silero VAD | `%LOCALAPPDATA%\karena-desktop\models\ear\silero_vad.onnx` | [Silero v5 `silero_vad.onnx`](https://github.com/snakers4/silero-vad/blob/master/src/silero_vad/data/silero_vad.onnx)。別の旧 ONNX 名ではなくこのファイルを使用 |
+| Whisper | `%LOCALAPPDATA%\karena-desktop\models\ear\ggml-large-v3-turbo-q5_0.bin` | [whisper.cpp GGML 配布先](https://huggingface.co/ggerganov/whisper.cpp/tree/main)から選んだ日本語向け GGML model。例の名前と同じファイルを使うか、後述の環境変数を実ファイルへ合わせる |
+| 参照音声（公式 TTS） | `<Irodori-TTS-Server clone>\voices\<voice-name>.wav` | 使用権のあるローカル WAV。拡張子を除くファイル名が TTS の voice 名。上流 server の仕様・制限に合う音声を使う |
+| 参照音声（native fallback のみ） | `%LOCALAPPDATA%\karena-desktop\reference.wav` | 公式 TTS 経路では不要。native 経路の固定 voice で使う場合だけ置く |
+| Web 画像（任意） | `%LOCALAPPDATA%\karena-desktop\images\` | `room.png`、`karena.png`、`happy.png`、`blushing.png`、`wateryeyes.png`、任意の `blink.png`。人物画像を置かなくても placeholder で起動可能 |
+
+### 3. 公式 Irodori TTS サーバーを取得・設定
+
+上流の [Irodori-TTS-Server README](https://github.com/Aratako/Irodori-TTS-Server#readme) に従い、別の作業ディレクトリへ取得して依存関係を導入します。上流の `.env.example` をコピーし、`.env` はローカルにだけ保持します。
+
+```powershell
+$localRoot = Join-Path $env:LOCALAPPDATA "karena-desktop"
+$tools = Join-Path $localRoot "tools"
+New-Item -ItemType Directory -Force $tools | Out-Null
+git clone https://github.com/Aratako/Irodori-TTS-Server.git `
+    (Join-Path $tools "Irodori-TTS-Server")
+Set-Location (Join-Path $tools "Irodori-TTS-Server")
+uv sync --extra cpu
+Copy-Item .env.example .env
+notepad .env
+```
+
+上流 `.env.example` を元に、少なくとも次の行を `.env` に設定します。`IRODORI_API_KEY` は強いローカルトークンへ置換してください。
+
+```dotenv
+IRODORI_HOST=127.0.0.1
+IRODORI_PORT=8088
+IRODORI_API_KEY=<local-secret>
+IRODORI_HF_CHECKPOINT=Aratako/Irodori-TTS-v5-Small
+IRODORI_MODEL_NAME=irodori-tts
+IRODORI_VOICES_DIR=voices
+```
+
+上流サンプルは bind address が `0.0.0.0` で token 認証がコメントアウトされているため、**必ず loopback に変更し認証を有効化**してください。voice を用意した場合は `voices\<voice-name>.wav` を置きます。既定の Hugging Face model は初回合成時に取得されます。local checkpoint を使う場合、上流の説明どおり `model.safetensors` と同じ階層にその model 用 `tokenizer\` directory が必要です。`.env` のアクセス権を制限し、コミット・ログ出力しません。
+
+### 4. 起動前の環境変数
+
+秘密値は実値をコマンドへ直書きせず、秘密管理から各 PowerShell プロセスへ渡します。対話入力が可能なら、各ターミナルで次の補助関数を定義し、必要な token を入力できます。値は画面に表示せず、そのターミナルのプロセス環境だけに設定します。
+
+```powershell
+function Set-ProcessSecret([string]$Name) {
+    $secure = Read-Host $Name -AsSecureString
+    $credential = [System.Net.NetworkCredential]::new("", $secure)
+    [Environment]::SetEnvironmentVariable($Name, $credential.Password, "Process")
+}
+```
+
+アプリの **通常会話に必須**の IntegrationConsole variables:
+
+| 環境変数 | 値 |
+|---|---|
+| `EAR_SPIKE_API_TOKEN` | IntegrationConsole / browser 用の任意の強い local token |
+| `MOUTH_SPIKE_API_TOKEN` | MouthSpike API 用の強い local token |
+| `IRODORI_TTS_TOKEN` | 公式 TTS `.env` の `IRODORI_API_KEY` と同じ秘密値 |
+| `LLAMA_API_KEY` | llama-server と IntegrationConsole で一致する強い local token |
+| `SILERO_VAD_MODEL` | 配置した `silero_vad.onnx` のフルパス |
+| `WHISPER_MODEL` | 配置した Whisper GGML model のフルパス |
+
+個人設定はローカル環境変数、アプリの `%LOCALAPPDATA%\karena-desktop\memory\personality.txt` / `humidity.json`、または TTS server 側の `voices` に置きます。共有ファイルへ個人値を書かないでください。
+
+| 環境変数 | 適用先・用途 |
+|---|---|
+| `INTEGRATION_VOICE_CAPTION`、`INTEGRATION_VOICE_SEED` | IntegrationConsole の local voice 条件（seed は符号なし64-bit integer）。voice caption は native TTS 経路で使い、公式経路では選択した server-side voice を使うため送信しません。固定 mode が既定。`INTEGRATION_VOICE_MODE=random` は発話ごとの random seed |
+| `INTEGRATION_STYLE_CAPTION` | memory を無効にした時の style fallback。memory 有効時は local `humidity.json` の現在レベルが優先 |
+| `INTEGRATION_WHISPER_PROMPT` | 組み込み wake-word prompt の後ろに追加する local 認識語彙。wake word 自体は変更しない |
+| `IRODORI_TTS_API_MODE`、`IRODORI_TTS_URL`、`IRODORI_TTS_MODEL`、`IRODORI_TTS_VOICE` | MouthSpike の接続 mode / URL / model / voice。公式 route を使う場合はそれぞれ `official`、`http://127.0.0.1:8088/`、`irodori-tts`、`voices\<voice-name>.wav` の拡張子なし部分を指定 |
+| `MOUTH_SPIKE_API_URL`、`CONVERSATION_TIMEOUT_SECONDS` | Mouth API 接続先（既定 `http://127.0.0.1:9878/`）、wake word 後の会話継続秒数（既定 `30`、範囲 `1`～`86400`） |
+| `EAR_VAD_THRESHOLD`、`EAR_MIN_SPEECH_MS`、`EAR_MIN_WAKE_ONLY_SPEECH_MS`、`EAR_NO_SPEECH_THRESHOLD` | Ear の発話閾値調整。既定値と範囲は[調整表](#自己ループ対策の調整)を参照 |
+| `INTEGRATION_BRAIN_STREAMING`、`INTEGRATION_HISTORY_COMPRESSION`、`INTEGRATION_HISTORY_COMPRESSION_TOKENS`、`INTEGRATION_HISTORY_RECENT_TURNS` | brain streaming と会話履歴圧縮の切り替え・閾値・保持数。既定値と範囲は[調整表](#自己ループ対策の調整)を参照 |
+| `INTEGRATION_MEMORY`、`INTEGRATION_MEMORY_DIR`、`INTEGRATION_MEMORY_SUMMARY_COUNT`、`INTEGRATION_HUMIDITY_SCENE` | Memory の有効化、保存場所、要約件数（0～20）、scene に応じた humidity 調整。有効時の既定保存先は `%LOCALAPPDATA%\karena-desktop\memory` |
+| `MOUTH_SPIKE_SENTENCE_STREAMING`、`MOUTH_SPIKE_TAG_CARRYOVER`、`MOUTH_GUARD_TAIL_MS` | MouthSpike の文分割再生、文頭 tag の継続、発話ガード猶予。既定は順に `1`、`1`、`1500` |
+| `IRODORI_TTS_VOICE_CAPTION`、`IRODORI_TTS_STYLE_CAPTION`、`IRODORI_TTS_SEED`、`IRODORI_TTS_REFERENCE_AUDIO` | MouthSpike 直接 CLI/native 利用時の追加指定。統合コンソール経由では上記 `INTEGRATION_*` の設定を使う |
+| `BRIDGE_LOCK_PATH` | Bridge mode のみ。単一起動 lock file の配置先 |
+
+### 5. ターミナルごとの順次起動
+
+各サーバーを**別々の PowerShell 7 ターミナル**で起動し、起動確認後に次へ進みます。アプリ側の API は loopback 固定です。秘密値を設定するターミナルでは上記 `Set-ProcessSecret` 関数を定義してから呼び出してください。
+
+**ターミナル1 — 公式 TTS server**: server clone directory で、上流 README の local Windows 手順に従い起動します。
+
+```powershell
+$localRoot = Join-Path $env:LOCALAPPDATA "karena-desktop"
+Set-Location (Join-Path $localRoot "tools\Irodori-TTS-Server")
+uv run --no-sync python -m irodori_openai_tts --host 127.0.0.1 --port 8088
+```
+
+上流が案内する `http://127.0.0.1:8088/health` が応答し、server 起動ログで port `8088` の listen を確認したら続行します。model は標準設定で初回合成時に取得・load されるため、初回の会話では完了を待ちます。停止はこのターミナルで Ctrl+C。
+
+**ターミナル2 — IQ3_M の脳 server**: Vulkan 対応 llama.cpp release の `llama-server.exe` が PATH にあることを確認します。model path の `<model>` を実際の GGUF ファイル名へ置き換え、秘密入力後に起動します。
+
+```powershell
+$repo = Join-Path $HOME "src\karena-desktop"
+Set-Location $repo
+Set-ProcessSecret LLAMA_API_KEY
+$brain = Join-Path $env:LOCALAPPDATA "karena-desktop\models\brain\<model>.gguf"
+llama-server -m $brain -dev Vulkan0 -ngl 99 --n-cpu-moe 24 -c 8192 --parallel 1 -ctk q8_0 -ctv q8_0 -fa on --host 127.0.0.1 --port 8080 --api-key $env:LLAMA_API_KEY --no-context-shift
+```
+
+起動ログで model load 完了と `127.0.0.1:8080` の listen を確認します。別ターミナルから `Test-NetConnection 127.0.0.1 -Port 8080` を実行し、`TcpTestSucceeded: True` なら続行します。`--api-key` に渡す値はプロセス引数から見える可能性があるため、Windows の process access を制限してください。停止は Ctrl+C。
+
+**ターミナル3 — MouthSpike の口 API**: repository root で起動します。`IRODORI_TTS_TOKEN` はターミナル1の `.env` に設定した `IRODORI_API_KEY` と同じ値です。`<voice-name>` は TTS server の `voices` directory に配置したファイル名（拡張子を除く）へ置換してください。
+
+```powershell
+$repo = Join-Path $HOME "src\karena-desktop"
+Set-Location $repo
+$health = Invoke-WebRequest "http://127.0.0.1:8088/health"
+if ($health.StatusCode -ne 200) { throw "Irodori TTS health check failed." }
 $env:IRODORI_TTS_API_MODE = "official"
 $env:IRODORI_TTS_URL = "http://127.0.0.1:8088/"
 $env:IRODORI_TTS_MODEL = "irodori-tts"
-$env:IRODORI_TTS_VOICE = "karena"
-```
-
-公式サーバーは `127.0.0.1` のみに bind し、bearer-token 認証を受け付け、設定した voice 名に対応する音声アセットを用意してください。クライアントの voice 名既定値は `karena` ですが、サーバー側のファイル配置はこのリポジトリから確認できないため、利用するサーバーの配布元ドキュメントで確認してください。これは推奨構成で、プログラムの暗黙の API mode 既定値ではありません。`IRODORI_TTS_API_MODE` が未設定なら、現在のコードは互換用 Rust/native API（`http://127.0.0.1:9880/`）を選びます。公式 mode は明示指定が必要です。
-
-このリポジトリに含まれるのはクライアント実装だけで、公式 TTS サーバーのソースや実行ファイル・起動オプションはありません。そのためサーバー自体の起動コマンドはここでは検証できません。信頼できる配布元からサーバーを別途入手し、版に合った手順で `127.0.0.1:8088` と bearer-token 認証を設定してください。MouthSpike クライアントは `Authorization: Bearer` ヘッダーで認証し、`POST /v1/audio/speech` を呼び出します。token の実値は秘密管理からプロセス環境へ渡し、コマンドや履歴に直接書かないでください。次のコマンドで MouthSpike のローカル API を起動します。
-
-```powershell
+$env:IRODORI_TTS_VOICE = "<voice-name>"
+Set-ProcessSecret IRODORI_TTS_TOKEN
+Set-ProcessSecret MOUTH_SPIKE_API_TOKEN
 dotnet run --project MouthSpike -c Release -- --serve
 ```
 
-現在の音声設定のソース既定値は一般的な voice/style caption と固定 seed `42` です。統合コンソールでは `INTEGRATION_VOICE_CAPTION`、`INTEGRATION_VOICE_SEED`、`INTEGRATION_STYLE_CAPTION` でローカル上書きできます。memory が有効な場合は選択された `humidity.json` レベルの style-caption が `INTEGRATION_STYLE_CAPTION` より優先されます。memory 無効時は同変数が fallback です。Whisper の追加語彙 `INTEGRATION_WHISPER_PROMPT` は組み込み wake-word prompt の後に連結されます。設定値は各自の環境に置き、共有ドキュメントに含めないでください。
+`Mouth API listening on 127.0.0.1:9878.` が出たら続行します。停止は Ctrl+C。
 
-### ローカル LLM
-
-配布元、ライセンス、ハッシュを確認した IQ3_M GGUF モデルをローカルに用意してください。モデルはこのリポジトリから取得せず、コミットもしません。Vulkan 対応 llama-server の推奨起動コマンド:
+**ターミナル4 — IntegrationConsole の耳と Web API**: model path を配置に合わせ、token はターミナル2・3で使った値と一致させます。
 
 ```powershell
-llama-server -m <path-to-IQ3_M-GGUF> -dev Vulkan0 -ngl 99 --n-cpu-moe 24 -c 8192 --parallel 1 -ctk q8_0 -ctv q8_0 -fa on --host 127.0.0.1 --port 8080 --api-key $env:LLAMA_API_KEY --no-context-shift
+$repo = Join-Path $HOME "src\karena-desktop"
+Set-Location $repo
+$env:SILERO_VAD_MODEL = Join-Path $env:LOCALAPPDATA "karena-desktop\models\ear\silero_vad.onnx"
+$env:WHISPER_MODEL = Join-Path $env:LOCALAPPDATA "karena-desktop\models\ear\ggml-large-v3-turbo-q5_0.bin"
+Set-ProcessSecret EAR_SPIKE_API_TOKEN
+Set-ProcessSecret MOUTH_SPIKE_API_TOKEN
+Set-ProcessSecret LLAMA_API_KEY
+# 個人設定の例。使う値に置換して必要な行だけ設定する:
+# $env:INTEGRATION_VOICE_CAPTION = "<local-voice-description>"
+# $env:INTEGRATION_STYLE_CAPTION = "<local-speaking-style>"
+# $env:INTEGRATION_VOICE_SEED = "<unsigned-64-bit-integer>"
+# $env:INTEGRATION_WHISPER_PROMPT = "<local-recognition-terms>"
+# カメラを使う場合のみ:
+# Set-ProcessSecret EYE_SPIKE_TOKEN
+dotnet run --project IntegrationConsole -c Release
 ```
 
-`IntegrationConsole` は `LLAMA_API_KEY` を `Authorization: Bearer` で送信しますが、llama-server は環境変数だけでは認証設定されません。値を秘密管理から環境へ渡したうえで、サーバー起動引数 `--api-key` に同じ値を設定してください。例の `$env:LLAMA_API_KEY` は設定済み環境変数を参照し、実際の token をコマンド履歴へ直接入力しません。`--api-key` は起動引数へ展開されるため、プロセス引数を参照できる利用者には露出し得ます。OS のプロセスアクセス制御を適用し、コマンドラインを無関係な利用者と共有しないでください。統合クライアントの接続先は `http://127.0.0.1:8080` 固定です。`/v1/chat/completions/input_tokens` 対応ビルドを使い、サーバー側 prompt logging は無効にしてください。
+`Authenticated chat API available on 127.0.0.1:9879.` と `Microphone active` が出たらブラウザーを開きます。ブラウザーの入室画面には同じ秘密管理から取得した `EAR_SPIKE_API_TOKEN` を入力し、マイク使用中表示を確認します。発話を開始する wake word は `カレナ`。ミュートは `Ctrl+Shift+F9`、global hotkey が登録できない場合は IntegrationConsole に focus して `M` です。停止は Ctrl+C。音声サンプルは保存されません。
+
+環境変数は **それを読むプロセスごと**に設定してください。上表の6項目のほか、`INTEGRATION_WHISPER_PROMPT`、`INTEGRATION_VOICE_CAPTION`、`INTEGRATION_STYLE_CAPTION`、`INTEGRATION_VOICE_SEED`、`INTEGRATION_VOICE_MODE` が local recognition/voice の主要 override です。耳の threshold、conversation timeout、memory、history compression、streaming の追加 override と default/range は下の設定表に記載しています。通常起動では未設定の任意項目は既定値のままで構いません。
+
+`IntegrationConsole` 起動後、ブラウザーで `http://127.0.0.1:9879/` を開きます。camera capture は任意です。使う場合は EyeSpike の画面で camera を ON にし、IntegrationConsole process に `EYE_SPIKE_TOKEN` を設定して `dotnet run --project IntegrationConsole -c Release -- --capture-eye` を別ターミナルから実行します。取得画像は保存されません。
+
+**終了順**: IntegrationConsole、llama-server、MouthSpike、公式 TTS の各ターミナルで Ctrl+C を押します。カメラを使った場合は EyeSpike の画面で OFF にしてから閉じます。
+
+### 推奨 llama-server 設定
+
+IQ3_M GGUF は配布元、license、hash を確認してローカルに取得します。モデルは repository に含まれず、自動ダウンロードもされません。IntegrationConsole と llama-server は同じ `LLAMA_API_KEY` を使って相互認証します。llama-server は `127.0.0.1:8080` のみに bind してください。`/v1/chat/completions/input_tokens` 対応 build を使い、server-side prompt logging は無効にします。上の起動例は現在の推奨 `--n-cpu-moe 24` 設定です。
 
 ### ブラウザー UI とメモリ操作
 
