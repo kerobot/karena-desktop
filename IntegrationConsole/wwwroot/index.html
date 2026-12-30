@@ -27,7 +27,10 @@
       <div id="messages" class="messages" aria-live="polite"></div>
       <form id="chat-form" class="composer">
         <label class="sr-only" for="message">メッセージ</label>
-        <textarea id="message" rows="1" maxlength="4000" placeholder="カレナに話しかける…"></textarea>
+        <div class="message-field">
+          <textarea id="message" rows="1" maxlength="4000" placeholder="カレナに話しかける…"></textarea>
+          <span class="keyboard-hint">Enterで改行、Ctrl+Enterで送信</span>
+        </div>
         <button id="send" type="submit" aria-label="送信">↑</button>
       </form>
       <div class="audio-state">
