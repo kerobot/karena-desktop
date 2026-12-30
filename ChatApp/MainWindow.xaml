@@ -3,8 +3,8 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="カレナとお話" Height="810" Width="1440" MinHeight="620" MinWidth="980"
         Background="#FF17151B" WindowStartupLocation="CenterScreen">
-    <Grid>
-        <Grid>
+    <Grid ClipToBounds="True">
+        <Grid x:Name="RoomPlaceholder">
             <Grid.Background>
                 <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
                     <GradientStop Color="#FF32242B" Offset="0" />
@@ -27,10 +27,7 @@
                            Canvas.Right="75" Canvas.Bottom="110" />
             </Canvas>
         </Grid>
-        <Image x:Name="RoomImage" Stretch="UniformToFill" Opacity="0.32" />
-        <Border Margin="12" Padding="12" CornerRadius="30"
-                Background="#B9121118" BorderBrush="#BFFFAB59" BorderThickness="1.5">
-            <Border Padding="2" CornerRadius="24" BorderBrush="#55FFFFFF" BorderThickness="1">
+        <Image x:Name="RoomImage" Stretch="UniformToFill" IsHitTestVisible="False" />
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
@@ -42,19 +39,22 @@
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <Border Width="38" Height="38" CornerRadius="19" Background="#FFFF9C43"
-                                    Margin="0,0,12,0">
-                                <TextBlock Text="✿" FontSize="25" Foreground="#FF38251E"
-                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
-                            </Border>
-                            <StackPanel VerticalAlignment="Center">
-                                <TextBlock Text="KARENA  /  ROOM" FontSize="12" FontWeight="SemiBold"
-                                           Foreground="#FFFFB66C" />
-                                <TextBlock Text="カレナとお話" FontSize="25" FontWeight="SemiBold"
-                                           Foreground="#FFFFF4EA" />
+                        <Border HorizontalAlignment="Left" Padding="10,6" CornerRadius="16"
+                                Background="#A929252B">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Border Width="38" Height="38" CornerRadius="19" Background="#FFFF9C43"
+                                        Margin="0,0,12,0">
+                                    <TextBlock Text="✿" FontSize="25" Foreground="#FF38251E"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="KARENA  /  ROOM" FontSize="12" FontWeight="SemiBold"
+                                               Foreground="#FFFFB66C" />
+                                    <TextBlock Text="カレナとお話" FontSize="25" FontWeight="SemiBold"
+                                               Foreground="#FFFFF4EA" />
+                                </StackPanel>
                             </StackPanel>
-                        </StackPanel>
+                        </Border>
                         <Border Grid.Column="1" Padding="16,9" CornerRadius="16"
                                 Background="#A929252B" BorderBrush="#55FFFFFF" BorderThickness="1"
                                 VerticalAlignment="Center">
@@ -62,8 +62,7 @@
                                 <TextBlock Text="親密度" Foreground="#FFC9B9B0" Margin="0,0,6,0" />
                                 <TextBlock x:Name="AffinityText" Text="—" Foreground="#FFFFC17F"
                                            FontWeight="SemiBold" Margin="0,0,18,0" />
-                                <TextBlock Text="湿度" Foreground="#FFC9B9B0" Margin="0,0,6,0" />
-                                <TextBlock x:Name="HumidityText" Text="—" Foreground="#FFFFC17F"
+                                <TextBlock x:Name="HumidityHearts" Text="♡" Foreground="#FFFF8FA3"
                                            FontWeight="SemiBold" />
                             </StackPanel>
                         </Border>
@@ -76,7 +75,7 @@
                         </Grid.ColumnDefinitions>
 
                         <Border Grid.Column="0" Margin="0,0,12,0" Padding="20"
-                                CornerRadius="22" Background="#E91B1D25"
+                                CornerRadius="22" Background="#B01B1D25"
                                 BorderBrush="#55FFC17F" BorderThickness="1">
                             <Grid>
                                 <Grid.RowDefinitions>
@@ -141,16 +140,12 @@
                             </Grid>
                         </Border>
 
-                        <Border Grid.Column="1" Margin="12,0,0,0" CornerRadius="22"
-                                Background="#28211F25" BorderBrush="#66FFC17F" BorderThickness="1">
-                            <Grid x:Name="CharacterStage" RenderTransformOrigin="0.5,0.96"
+                            <Grid x:Name="CharacterStage" Grid.Column="1" Margin="12,0,0,0"
+                                  RenderTransformOrigin="0.5,0.96"
                                   ClipToBounds="True">
                                 <Grid.RenderTransform>
                                     <ScaleTransform x:Name="BreathingTransform" />
                                 </Grid.RenderTransform>
-                                <Border HorizontalAlignment="Center" VerticalAlignment="Bottom"
-                                        Width="280" Height="120" Margin="0,0,0,22"
-                                        CornerRadius="140" Background="#55331F22" />
                                 <Image x:Name="CharacterImage" Stretch="Uniform"
                                        Margin="24,18,24,0" />
                                 <Rectangle x:Name="ImageBlinkLine" Width="48" Height="3"
@@ -208,17 +203,8 @@
                                            HorizontalAlignment="Center" VerticalAlignment="Bottom"
                                            Margin="20" Foreground="#FFFFD6B0" FontSize="12"
                                            Visibility="Collapsed" />
-                                <Border HorizontalAlignment="Left" VerticalAlignment="Top"
-                                        Margin="18" Padding="10,6" CornerRadius="12"
-                                        Background="#A929252B">
-                                    <TextBlock Text="✿  KARENA" Foreground="#FFFFC17F"
-                                               FontSize="11" />
-                                </Border>
                             </Grid>
-                        </Border>
                     </Grid>
                 </Grid>
-            </Border>
-        </Border>
     </Grid>
 </Window>

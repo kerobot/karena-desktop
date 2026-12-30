@@ -166,7 +166,16 @@ public partial class MainWindow : Window
             if (status is null)
                 return;
             AffinityText.Text = status.Intimacy.ToString();
-            HumidityText.Text = status.HumidityLevel;
+            var humidityIndex = status.HumidityIndex ?? status.HumidityLevel switch
+            {
+                "shy" => 1,
+                "warm" => 2,
+                "maximum" => 3,
+                _ => 0
+            };
+            HumidityHearts.Text = humidityIndex < 4
+                ? new string('♥', Math.Max(0, humidityIndex) + 1)
+                : $"♥ × {humidityIndex + 1L}";
             StatusText.Text = status.IsSpeaking ? "カレナが話しています" : "接続中";
             AudioStatusText.Text = status.IsSpeaking ? "🔊 カレナが発話中" : "🎙 聞き取り中";
             _expression = status.Expression;
@@ -198,9 +207,9 @@ public partial class MainWindow : Window
 
         var background = line.Direction switch
         {
-            "ear" => new SolidColorBrush(Color.FromRgb(238, 232, 247)),
-            "narration" => new SolidColorBrush(Color.FromRgb(244, 239, 230)),
-            _ => new SolidColorBrush(Color.FromRgb(252, 232, 237))
+            "ear" => new SolidColorBrush(Color.FromArgb(220, 238, 232, 247)),
+            "narration" => new SolidColorBrush(Color.FromArgb(220, 244, 239, 230)),
+            _ => new SolidColorBrush(Color.FromArgb(220, 252, 232, 237))
         };
         _entries.Add(new ChatLogEntry(line.Label, line.Text, background));
         while (_entries.Count > 300)
@@ -214,7 +223,10 @@ public partial class MainWindow : Window
     {
         var room = LoadImage("room.png");
         if (room is not null)
+        {
             RoomImage.Source = room;
+            RoomPlaceholder.Visibility = Visibility.Collapsed;
+        }
     }
 
     private void UpdateCharacter()
@@ -346,5 +358,5 @@ public partial class MainWindow : Window
 
     private sealed record ChatLogEntry(string Label, string Text, Brush Background);
     private sealed record ChatStatus(int Intimacy, string HumidityLevel, int SceneStrength,
-        string Expression, bool IsSpeaking);
+        string Expression, bool IsSpeaking, int? HumidityIndex);
 }

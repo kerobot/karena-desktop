@@ -39,12 +39,12 @@ public sealed class PersonalityMemoryTests
     }
 
     [Theory]
-    [InlineData(0, "normal")]
-    [InlineData(1, "normal")]
-    [InlineData(2, "shy")]
-    [InlineData(4, "warm")]
-    [InlineData(8, "maximum")]
-    public void SelectsBaselineAtDefaultThresholds(int intimacy, string expected)
+    [InlineData(0, "normal", 0)]
+    [InlineData(1, "normal", 0)]
+    [InlineData(2, "shy", 1)]
+    [InlineData(4, "warm", 2)]
+    [InlineData(8, "maximum", 3)]
+    public void SelectsBaselineAtDefaultThresholds(int intimacy, string expected, int index)
     {
         var directory = CreateDirectory();
         try
@@ -54,6 +54,7 @@ public sealed class PersonalityMemoryTests
             var memory = PersonalityMemory.Load(directory);
             memory.BeginHumidityTurn("今日はいい天気だね！");
             Assert.Equal(expected, memory.CurrentHumidityLevel);
+            Assert.Equal(index, memory.CurrentHumidityIndex);
         }
         finally { Directory.Delete(directory, recursive: true); }
     }
@@ -70,11 +71,13 @@ public sealed class PersonalityMemoryTests
             var memory = PersonalityMemory.Load(directory, log: logs.Add);
             memory.BeginHumidityTurn("抱きしめて");
             Assert.Equal("warm", memory.CurrentHumidityLevel);
+            Assert.Equal(2, memory.CurrentHumidityIndex);
             Assert.Equal("<breathy>うん", memory.FilterResponse("<breathy>うん<unknown>", out _));
             memory.BeginHumidityTurn("そのまま", "抱きしめて", "<breathy>うん");
             Assert.Equal("warm", memory.CurrentHumidityLevel);
             memory.BeginHumidityTurn("今日は楽しかった！");
             Assert.Equal("normal", memory.CurrentHumidityLevel);
+            Assert.Equal(0, memory.CurrentHumidityIndex);
             var filter = memory.CreateTagFilter();
             Assert.Equal("", filter.Append("<sh"));
             Assert.Equal("<shy>うん", filter.Append("y>うん"));
@@ -146,6 +149,7 @@ public sealed class PersonalityMemoryTests
             var memory = PersonalityMemory.Load(directory);
             memory.BeginHumidityTurn("こんにちは");
             Assert.Equal("custom", memory.CurrentHumidityLevel);
+            Assert.Equal(1, memory.CurrentHumidityIndex);
             Assert.Equal("特別に", memory.StyleCaption);
             Assert.Equal("<moan>うん", memory.FilterResponse("<moan>うん<unknown>", out _));
         }

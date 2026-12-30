@@ -11,6 +11,41 @@ namespace IntegrationConsole.Tests;
 public sealed class ChatConversationServiceTests
 {
     [Fact]
+    public async Task StatusReportsCurrentHumidityIndexForCustomLevelsAndScene()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "karena-chat-test-" + Guid.NewGuid());
+        Directory.CreateDirectory(directory);
+        try
+        {
+            File.WriteAllText(Path.Combine(directory, "state.json"),
+                """{"intimacy":0,"experienceStage":"close"}""");
+            File.WriteAllText(Path.Combine(directory, "humidity.json"),
+                """{"levels":[{"name":"base","minimumIntimacy":0,"styleCaption":"明るく","maximumTagStrength":0},{"name":"custom","minimumIntimacy":5,"styleCaption":"特別に","maximumTagStrength":2}],"tagStrengths":{"<breathy>":2}}""");
+            var memory = PersonalityMemory.Load(directory);
+            using var mouth = new MouthClient("mouth-test",
+                httpClient: new HttpClient(new FakeMouthHandler()), log: _ => { });
+            var service = new ChatConversationService(new FakeConversationGenerator(), mouth, memory, _ => { });
+
+            var baseline = await service.GetStatusAsync(CancellationToken.None);
+            Assert.Equal("base", baseline.HumidityLevel);
+            Assert.Equal(0, baseline.HumidityIndex);
+
+            memory.BeginHumidityTurn("抱きしめて");
+            var scene = await service.GetStatusAsync(CancellationToken.None);
+            Assert.Equal("custom", scene.HumidityLevel);
+            Assert.Equal(1, scene.HumidityIndex);
+            Assert.False(scene.IsSpeaking);
+
+            memory.BeginHumidityTurn("おはよう！");
+            Assert.Equal(0, (await service.GetStatusAsync(CancellationToken.None)).HumidityIndex);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task TextTurnPublishesSeparateNarrationAndStreamsOnlyDialogueWithFixedVoice()
     {
         var directory = Path.Combine(Path.GetTempPath(), "karena-chat-test-" + Guid.NewGuid());

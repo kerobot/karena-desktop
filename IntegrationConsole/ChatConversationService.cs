@@ -5,7 +5,7 @@ using MouthSpike;
 namespace IntegrationConsole;
 
 public sealed record ChatStatus(int Intimacy, string HumidityLevel, int SceneStrength,
-    string Expression, bool IsSpeaking);
+    string Expression, bool IsSpeaking, int HumidityIndex);
 
 public sealed class ChatConversationService(
     IConversationStreamingResponseGenerator generator,
@@ -74,7 +74,7 @@ public sealed class ChatConversationService(
                 memory.CurrentSceneStrength)
             .ToString().ToLowerInvariant();
         return new ChatStatus(memory.State.Intimacy, humidity, memory.CurrentSceneStrength,
-            expression, guard.IsSpeaking);
+            expression, guard.IsSpeaking, memory.CurrentHumidityIndex);
     }
 
     private void Publish(Utterance incoming, string direction, string text) =>
