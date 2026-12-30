@@ -156,6 +156,52 @@ public sealed class IntegrationTests
         Assert.Equal(StatusCodes.Status503ServiceUnavailable, context.Response.StatusCode);
     }
 
+    [Fact]
+    public async Task ImageApi_RequiresAuthorization()
+    {
+        var context = new DefaultHttpContext();
+        context.Response.Body = new MemoryStream();
+
+        await new EarEventApiService(new EarEventHub(), "unit-test-token")
+            .HandleImageAsync(context, "room.png");
+
+        Assert.Equal(StatusCodes.Status401Unauthorized, context.Response.StatusCode);
+    }
+
+    [Fact]
+    public async Task ImageApi_ServesOnlyConfiguredImageFiles()
+    {
+        const string apiToken = "unit-test-token";
+        var directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var image = new byte[] { 1, 2, 3 };
+            await File.WriteAllBytesAsync(Path.Combine(directory, "room.png"), image);
+            var context = new DefaultHttpContext();
+            context.Request.Headers.Authorization = string.Concat("Bearer ", apiToken);
+            context.Response.Body = new MemoryStream();
+
+            await new EarEventApiService(new EarEventHub(), apiToken, imageDirectory: directory)
+                .HandleImageAsync(context, "room.png");
+
+            Assert.Equal(StatusCodes.Status200OK, context.Response.StatusCode);
+            Assert.Equal("image/png", context.Response.ContentType);
+            Assert.Equal(image, ((MemoryStream)context.Response.Body).ToArray());
+
+            var invalid = new DefaultHttpContext();
+            invalid.Request.Headers.Authorization = string.Concat("Bearer ", apiToken);
+            invalid.Response.Body = new MemoryStream();
+            await new EarEventApiService(new EarEventHub(), apiToken, imageDirectory: directory)
+                .HandleImageAsync(invalid, "../outside.png");
+            Assert.Equal(StatusCodes.Status404NotFound, invalid.Response.StatusCode);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     private static Utterance NewUtterance(DateTimeOffset timestamp) => new()
     {
         Id = Guid.NewGuid(),
