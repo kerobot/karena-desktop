@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#e78b45">
+  <title>KARENA / ROOM</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <img id="room" class="room" alt="">
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">✿</span>
+      <span>KARENA <i>/</i> ROOM</span>
+    </div>
+    <div class="affinity" aria-label="親密度とハート">
+      <span>けろとの親密度</span>
+      <strong id="intimacy">—</strong>
+      <span id="hearts" class="hearts" aria-live="polite" aria-label="湿度">♡♡♡♡</span>
+    </div>
+  </header>
+
+  <main>
+    <section class="conversation" aria-label="会話">
+      <div id="messages" class="messages" aria-live="polite"></div>
+      <form id="chat-form" class="composer">
+        <label class="sr-only" for="message">メッセージ</label>
+        <textarea id="message" rows="1" maxlength="4000" placeholder="カレナに話しかける…"></textarea>
+        <button id="send" type="submit" aria-label="送信">↑</button>
+      </form>
+      <div class="audio-state">
+        <span id="audio-dot" class="audio-dot"></span>
+        <span id="audio-label">統合コンソールに接続待ち</span>
+      </div>
+    </section>
+
+    <section id="character-stage" class="character-stage" aria-label="カレナ">
+      <img id="character" class="character" alt="カレナ" hidden>
+      <div id="placeholder" class="placeholder" aria-hidden="true">
+        <span class="placeholder-flower">✿</span>
+        <span>カレナの画像を<br>images フォルダーに置いてね</span>
+      </div>
+      <span class="flower flower-one" aria-hidden="true">✿</span>
+      <span class="flower flower-two" aria-hidden="true">✽</span>
+    </section>
+  </main>
+
+  <dialog id="auth-dialog">
+    <form id="auth-form" method="dialog">
+      <span class="dialog-flower" aria-hidden="true">✿</span>
+      <h1>カレナの部屋へ</h1>
+      <p>EAR_SPIKE_API_TOKEN を入力してください。入力内容はこのタブ内だけで使われます。</p>
+      <label for="token">接続トークン</label>
+      <input id="token" type="password" autocomplete="off" required>
+      <button type="submit">入室する</button>
+      <span id="auth-error" role="status"></span>
+    </form>
+  </dialog>
+</body>
+</html>

@@ -37,23 +37,30 @@ public sealed class EarEventApiService
 {
     private static readonly TimeSpan Freshness = TimeSpan.FromSeconds(60);
     private const int MaximumChatCharacters = 4000;
+    private static readonly HashSet<string> ImageFileNames =
+        ["room.png", "karena.png", "happy.png", "blushing.png", "wateryeyes.png", "blink.png"];
     private readonly EarEventHub hub;
     private readonly string token;
     private readonly ChatConversationService? conversation;
     private readonly TimeProvider _clock;
+    private readonly string _imageDirectory;
 
-    public EarEventApiService(EarEventHub hub, string token, TimeProvider? clock = null)
-        : this(hub, token, null, clock)
+    public EarEventApiService(EarEventHub hub, string token, TimeProvider? clock = null,
+        string? imageDirectory = null)
+        : this(hub, token, null, clock, imageDirectory)
     {
     }
 
     public EarEventApiService(EarEventHub hub, string token, ChatConversationService? conversation,
-        TimeProvider? clock)
+        TimeProvider? clock, string? imageDirectory = null)
     {
         this.hub = hub;
         this.token = token;
         this.conversation = conversation;
         _clock = clock ?? TimeProvider.System;
+        _imageDirectory = imageDirectory ?? Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "karena-desktop", "images");
     }
 
     public async Task HandleEventsAsync(HttpContext context)
@@ -175,6 +182,31 @@ public sealed class EarEventApiService
         }
     }
 
+    public async Task HandleImageAsync(HttpContext context, string fileName)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        if (!IsAuthorized(context, token))
+        {
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            return;
+        }
+        if (!ImageFileNames.Contains(fileName))
+        {
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            return;
+        }
+
+        var imagePath = Path.Combine(_imageDirectory, fileName);
+        if (!File.Exists(imagePath))
+        {
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            return;
+        }
+
+        context.Response.ContentType = "image/png";
+        await context.Response.SendFileAsync(imagePath, context.RequestAborted);
+    }
+
     private static bool IsAuthorized(HttpContext context, string expectedToken)
     {
         var supplied = context.Request.Headers.Authorization.ToString();
@@ -212,7 +244,11 @@ public sealed class EarEventServer : IAsyncDisposable
         if (_app is not null)
             throw new InvalidOperationException("The ear event server is already started.");
 
-        var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { Args = [] });
+        var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions
+        {
+            Args = [],
+            WebRootPath = Path.Combine(AppContext.BaseDirectory, "wwwroot")
+        });
         builder.Logging.ClearProviders();
         builder.WebHost.ConfigureKestrel(options =>
         {
@@ -221,9 +257,13 @@ public sealed class EarEventServer : IAsyncDisposable
             options.Limits.MaxConcurrentConnections = 8;
         });
         _app = builder.Build();
+        _app.UseDefaultFiles();
+        _app.UseStaticFiles();
         _app.MapGet("/events", (HttpContext context) => _service.HandleEventsAsync(context));
         _app.MapPost("/chat", (HttpContext context) => _service.HandleChatAsync(context));
         _app.MapGet("/status", (HttpContext context) => _service.HandleStatusAsync(context));
+        _app.MapGet("/images/{fileName}", (HttpContext context, string fileName) =>
+            _service.HandleImageAsync(context, fileName));
         try
         {
             await _app.StartAsync(cancellationToken);
