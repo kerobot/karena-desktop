@@ -15,6 +15,21 @@ public sealed class ChatConversationService(
 {
     private readonly SemaphoreSlim _turn = new(1, 1);
 
+    public async Task ResetMemoryAsync(CancellationToken cancellationToken)
+    {
+        if (generator is not IMemoryResettable resettable)
+            throw new InvalidOperationException("Memory reset is unavailable.");
+        await _turn.WaitAsync(cancellationToken);
+        try
+        {
+            await resettable.ResetMemoryAsync(cancellationToken);
+        }
+        finally
+        {
+            _turn.Release();
+        }
+    }
+
     public async Task SubmitTextAsync(string text, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(text);

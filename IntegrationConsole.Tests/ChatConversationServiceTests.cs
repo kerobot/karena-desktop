@@ -5,11 +5,49 @@ using System.Text.Json;
 using Bridge;
 using IntegrationConsole;
 using MouthSpike;
+using Microsoft.AspNetCore.Http;
 
 namespace IntegrationConsole.Tests;
 
 public sealed class ChatConversationServiceTests
 {
+    [Fact]
+    public async Task ResetApiRequiresAuthorizationAndResetsBeforeStatus()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "karena-chat-test-" + Guid.NewGuid());
+        Directory.CreateDirectory(directory);
+        try
+        {
+            File.WriteAllText(Path.Combine(directory, "state.json"),
+                """{"intimacy":8,"experienceStage":"bonded"}""");
+            var memory = PersonalityMemory.Load(directory);
+            memory.BeginHumidityTurn("キスして");
+            using var generator = new LlamaResponseGenerator("llm-test", memory: memory);
+            using var mouth = new MouthClient("mouth-test",
+                httpClient: new HttpClient(new FakeMouthHandler()), log: _ => { });
+            var hub = new EarEventHub();
+            hub.Publish(new Utterance { Id = Guid.NewGuid(), Direction = "ear", Text = "古い会話" });
+            var service = new ChatConversationService(generator, mouth, memory, _ => { });
+            var api = new EarEventApiService(hub, "test-token", service, null);
+            var denied = new DefaultHttpContext();
+            await api.HandleResetAsync(denied);
+            Assert.Equal(StatusCodes.Status401Unauthorized, denied.Response.StatusCode);
+            Assert.Equal(8, memory.State.Intimacy);
+            Assert.False(Directory.Exists(Path.Combine(directory, "backups")));
+
+            var allowed = new DefaultHttpContext();
+            allowed.Request.Headers.Authorization = string.Concat("Bearer ", "test-token");
+            await api.HandleResetAsync(allowed);
+            Assert.Equal(StatusCodes.Status204NoContent, allowed.Response.StatusCode);
+            var status = await service.GetStatusAsync(CancellationToken.None);
+            Assert.Equal(0, status.Intimacy);
+            Assert.Equal("normal", status.HumidityLevel);
+            Assert.Equal(0, status.SceneStrength);
+            Assert.False(hub.Reader.TryRead(out _));
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
     [Fact]
     public async Task StatusReportsCurrentHumidityIndexForCustomLevelsAndScene()
     {

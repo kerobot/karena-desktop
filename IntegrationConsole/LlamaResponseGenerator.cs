@@ -9,7 +9,7 @@ using MouthSpike;
 
 namespace IntegrationConsole;
 
-public sealed class LlamaResponseGenerator : IConversationStreamingResponseGenerator, IDisposable
+public sealed class LlamaResponseGenerator : IConversationStreamingResponseGenerator, IMemoryResettable, IDisposable
 {
     private const int ContextSize = 8192;
     private const int MaxResponseTokens = 256;
@@ -38,6 +38,7 @@ public sealed class LlamaResponseGenerator : IConversationStreamingResponseGener
     private Task? _compressionTask;
     private bool _compressionRunning;
     private bool _compressionRequested;
+    private long _historyGeneration;
 
     public LlamaResponseGenerator(string token, string? eyeToken = null, HttpClient? client = null,
         Action<string>? log = null, bool streamingEnabled = true, PersonalityMemory? memory = null,
@@ -557,6 +558,8 @@ public sealed class LlamaResponseGenerator : IConversationStreamingResponseGener
         }
         try
         {
+            if (_history.Count == 0)
+                return;
             await _memory.SaveConversationAsync(async (summaryPrompt, token) =>
             {
                 var retained = new List<Message>(_history);
@@ -597,6 +600,22 @@ public sealed class LlamaResponseGenerator : IConversationStreamingResponseGener
                 using var json = await ReadChatResponseAsync(response, token);
                 return ParseResponse(json.RootElement, out _, out _);
             }, cancellationToken);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async Task ResetMemoryAsync(CancellationToken cancellationToken)
+    {
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            if (_memory is not null)
+                await _memory.ResetAsync(cancellationToken);
+            _history.Clear();
+            _historyGeneration++;
         }
         finally
         {
@@ -667,6 +686,7 @@ public sealed class LlamaResponseGenerator : IConversationStreamingResponseGener
 
     private async Task CompressHistoryOnceAsync(CancellationToken cancellationToken)
     {
+        long generation = -1;
         try
         {
             List<Message> snapshot;
@@ -674,6 +694,7 @@ public sealed class LlamaResponseGenerator : IConversationStreamingResponseGener
             try
             {
                 snapshot = [.. _history];
+                generation = _historyGeneration;
             }
             finally
             {
@@ -725,7 +746,7 @@ public sealed class LlamaResponseGenerator : IConversationStreamingResponseGener
             await _gate.WaitAsync(cancellationToken);
             try
             {
-                if (!HistoryStartsWith(_history, snapshot, prefixEnd))
+                if (generation != _historyGeneration || !HistoryStartsWith(_history, snapshot, prefixEnd))
                 {
                     _log("History compression was discarded because the history changed before replacement.");
                     return;
@@ -752,17 +773,19 @@ public sealed class LlamaResponseGenerator : IConversationStreamingResponseGener
         catch (Exception exception)
         {
             _log($"History compression failed ({exception.GetType().Name}); falling back to recent raw turns.");
-            await ApplyCompressionFallbackAsync(cancellationToken);
+            await ApplyCompressionFallbackAsync(generation, cancellationToken);
         }
     }
 
-    private async Task ApplyCompressionFallbackAsync(CancellationToken cancellationToken)
+    private async Task ApplyCompressionFallbackAsync(long generation, CancellationToken cancellationToken)
     {
         try
         {
             await _gate.WaitAsync(cancellationToken);
             try
             {
+                if (generation != _historyGeneration)
+                    return;
                 var start = GetRecentHistoryStart(_history, _historyRecentTurns);
                 if (start > 0)
                     _history.RemoveRange(0, start);
