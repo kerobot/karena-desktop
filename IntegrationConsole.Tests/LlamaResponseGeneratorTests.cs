@@ -41,7 +41,7 @@ public sealed class LlamaResponseGeneratorTests
         using var json = JsonDocument.Parse(chat.Body);
         var messages = json.RootElement.GetProperty("messages");
         Assert.Equal(4, messages.GetArrayLength());
-        Assert.Contains("けろ", messages[0].GetProperty("content").GetString());
+        Assert.Contains("カレナ", messages[0].GetProperty("content").GetString());
         Assert.Equal("カレナ、こんにちは", messages[1].GetProperty("content").GetString());
         Assert.Equal("元気だよ！", messages[2].GetProperty("content").GetString());
         Assert.Equal(0.7, json.RootElement.GetProperty("temperature").GetDouble());
@@ -172,7 +172,7 @@ public sealed class LlamaResponseGeneratorTests
         var handler = new FakeServer();
         handler.StreamResponses.Enqueue(
             "data: {\"choices\":[{\"delta\":{\"content\":\"【地の文】部屋に夕日が差し込んで、カレナが笑顔で振り返る。\"}}]}\n\n" +
-            "data: {\"choices\":[{\"delta\":{\"content\":\"【会話】おかえり、けろ！今日も会えてうれしいよ。\"}}]}\n\n" +
+            "data: {\"choices\":[{\"delta\":{\"content\":\"【会話】おかえり、あなた！今日も会えてうれしいよ。\"}}]}\n\n" +
             "data: [DONE]\n\n");
         using var generator = new LlamaResponseGenerator("llm-test", client: new HttpClient(handler));
         var narration = new List<string>();
@@ -191,7 +191,7 @@ public sealed class LlamaResponseGeneratorTests
             }, CancellationToken.None);
 
         Assert.Equal("部屋に夕日が差し込んで、カレナが笑顔で振り返る。", Assert.Single(narration));
-        Assert.Equal(new[] { "おかえり、けろ！今日も会えてうれしいよ。" }, spoken);
+        Assert.Equal(new[] { "おかえり、あなた！今日も会えてうれしいよ。" }, spoken);
         Assert.Equal(string.Concat(spoken), result.Response.Text);
     }
 
@@ -402,7 +402,7 @@ public sealed class LlamaResponseGeneratorTests
             using var request = JsonDocument.Parse(
                 handler.Requests.Single(item => item.Path == "/v1/chat/completions").Body);
             Assert.Equal(
-                "あなたはデスクトップに住むカレナ。太陽のように元気いっぱいでしっかり者。知識豊富でオタク文化やネットミームにも詳しく、けろのことが大好き。音声で聞きやすい自然な日本語で、短く1〜3文で答えて。\n" +
+                "あなたはデスクトップに住むカレナ。音声で聞きやすい自然な日本語で、短く1〜3文で答えて。\n" +
                 "応答は必ず「【地の文】背景や状況描写【会話】カレナが実際に話す言葉」の順で出力してください。各見出しは一度だけ使い、見出し以外の前置きは付けず、話し方タグは会話部だけに付けてください。",
                 request.RootElement.GetProperty("messages")[0].GetProperty("content").GetString());
         }

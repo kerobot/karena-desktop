@@ -8,6 +8,63 @@ namespace IntegrationConsole.Tests;
 
 public sealed class MouthClientTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ConfiguredFixedVoiceIsSentForBothPlaybackModes(bool streaming)
+    {
+        var settings = ConsoleVoiceSettings.FromEnvironment(key => key switch
+        {
+            "INTEGRATION_VOICE_CAPTION" => "指定声",
+            "INTEGRATION_STYLE_CAPTION" => "指定口調",
+            "INTEGRATION_VOICE_SEED" => "18446744073709551615",
+            _ => null
+        });
+        using var handler = new SpeakHandler();
+        using var client = new MouthClient("test-token", httpClient: new HttpClient(handler),
+            voiceSettings: settings, log: _ => { });
+        if (streaming)
+            await client.SpeakStreamingAsync(Guid.NewGuid(), Sentences(), CancellationToken.None);
+        else
+            await client.SpeakAsync(Guid.NewGuid(), DateTimeOffset.UtcNow, "こんにちは", CancellationToken.None);
+
+        using var request = JsonDocument.Parse(handler.Body!.Split('\n')[0]);
+        Assert.Equal("指定声", request.RootElement.GetProperty("voiceCaption").GetString());
+        Assert.Equal("指定口調", request.RootElement.GetProperty("styleCaption").GetString());
+        Assert.Equal(ulong.MaxValue, request.RootElement.GetProperty("seed").GetUInt64());
+        Assert.False(request.RootElement.GetProperty("randomSeed").GetBoolean());
+    }
+
+    [Fact]
+    public async Task HumidityStyleOverridesConfiguredFallback()
+    {
+        using var handler = new SpeakHandler();
+        var currentStyle = "レベル別口調";
+        using var client = new MouthClient("test-token", httpClient: new HttpClient(handler),
+            voiceSettings: new ConsoleVoiceSettings("指定声", "予備口調", 123),
+            styleCaptionProvider: () => currentStyle, log: _ => { });
+        await client.SpeakAsync(Guid.NewGuid(), DateTimeOffset.UtcNow, "こんにちは", CancellationToken.None);
+        using var request = JsonDocument.Parse(handler.Body!);
+        Assert.Equal(currentStyle, request.RootElement.GetProperty("styleCaption").GetString());
+        Assert.Equal(123UL, request.RootElement.GetProperty("seed").GetUInt64());
+    }
+
+    [Theory]
+    [InlineData("INTEGRATION_VOICE_SEED", "-1")]
+    [InlineData("INTEGRATION_VOICE_SEED", "random")]
+    [InlineData("INTEGRATION_VOICE_CAPTION", " ")]
+    [InlineData("INTEGRATION_STYLE_CAPTION", "")]
+    public void InvalidLocalVoiceSettingsAreRejected(string name, string value)
+    {
+        Assert.Throws<ArgumentException>(() => ConsoleVoiceSettings.FromEnvironment(key => key == name ? value : null));
+    }
+
+    private static async IAsyncEnumerable<string> Sentences()
+    {
+        yield return "こんにちは";
+        await Task.CompletedTask;
+    }
+
     [Fact]
     public async Task SpeakAsync_FixedModeSendsApprovedDefaults()
     {
@@ -109,7 +166,7 @@ public sealed class MouthClientTests
             AuthorizationScheme = request.Headers.Authorization?.Scheme;
             AuthorizationParameter = request.Headers.Authorization?.Parameter;
             Body = await request.Content!.ReadAsStringAsync(cancellationToken);
-            using var json = JsonDocument.Parse(Body);
+            using var json = JsonDocument.Parse(Body.Split('\n')[0]);
             var root = json.RootElement;
             var response = new SpeakResponse(
                 root.GetProperty("id").GetGuid(), 1, 2,
@@ -117,7 +174,7 @@ public sealed class MouthClientTests
                     ? 987654321UL
                     : root.GetProperty("seed").GetUInt64(),
                 root.GetProperty("voiceCaption").GetString()!,
-                root.GetProperty("styleCaption").GetString()!);
+                root.GetProperty("styleCaption").GetString()!, DateTimeOffset.UtcNow);
             return new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = JsonContent.Create(response)

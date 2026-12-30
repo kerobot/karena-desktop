@@ -18,7 +18,7 @@ public sealed class LlamaResponseGenerator : IConversationStreamingResponseGener
     private const int DefaultHistoryRecentTurns = 6;
     private const string CompressedHistoryPrefix = "これまでの会話の要約：";
     private const string FallbackResponse = "ごめんね、うまく返事できなかった。もう一度話してね。";
-    private const string Persona = "あなたはデスクトップに住むカレナ。太陽のように元気いっぱいでしっかり者。知識豊富でオタク文化やネットミームにも詳しく、けろのことが大好き。音声で聞きやすい自然な日本語で、短く1〜3文で答えて。\n" +
+    private const string Persona = "あなたはデスクトップに住むカレナ。音声で聞きやすい自然な日本語で、短く1〜3文で答えて。\n" +
         "応答は必ず「【地の文】背景や状況描写【会話】カレナが実際に話す言葉」の順で出力してください。各見出しは一度だけ使い、見出し以外の前置きは付けず、話し方タグは会話部だけに付けてください。";
     private static readonly Regex LookRequest = new(@"(?:見て|みて)(?:[、。！？!?\s]|$|ください|くれる|ほしい|欲しい|よ|ね)", RegexOptions.CultureInvariant);
     private readonly HttpClient _client;

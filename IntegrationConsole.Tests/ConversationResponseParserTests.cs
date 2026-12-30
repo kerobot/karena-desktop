@@ -8,15 +8,15 @@ public sealed class ConversationResponseParserTests
     public void ParsesNarrationAndDialogueSeparately()
     {
         var parsed = ConversationResponseParser.Parse(
-            "【地の文】部屋に夕日が差し込む。<soft>【会話】おかえり、けろ！");
+            "【地の文】部屋に夕日が差し込む。<soft>【会話】おかえり、あなた！");
 
         Assert.Equal("部屋に夕日が差し込む。<soft>", parsed.Narration);
-        Assert.Equal("おかえり、けろ！", parsed.Dialogue);
+        Assert.Equal("おかえり、あなた！", parsed.Dialogue);
         Assert.False(parsed.UsedFallback);
     }
 
     [Theory]
-    [InlineData("こんにちは、けろ。")]
+    [InlineData("こんにちは、あなた。")]
     [InlineData("【地の文】部屋が静か。会話見出しがない。")]
     [InlineData("前置き【地の文】状況【会話】言葉")]
     public void FallsBackToTheEntireResponseAsDialogue(string text)

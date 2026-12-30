@@ -70,10 +70,12 @@ if (string.IsNullOrWhiteSpace(mouthToken) || string.IsNullOrWhiteSpace(earToken)
 var mouthUrl = Environment.GetEnvironmentVariable("MOUTH_SPIKE_API_URL") ?? "http://127.0.0.1:9878/";
 SpeechFilterOptions filterOptions;
 TimeSpan conversationDuration;
+ConsoleVoiceSettings voiceSettings;
 try
 {
     filterOptions = SpeechFilterOptions.FromEnvironment(Environment.GetEnvironmentVariable);
     conversationDuration = ConversationMode.DurationFromEnvironment(Environment.GetEnvironmentVariable);
+    voiceSettings = ConsoleVoiceSettings.FromEnvironment(Environment.GetEnvironmentVariable);
 }
 catch (ArgumentException exception)
 {
@@ -92,7 +94,7 @@ catch (ArgumentException exception)
     return 2;
 }
 using var mouth = new MouthClient(mouthToken, new Uri(mouthUrl), voiceMode: voiceMode,
-    styleCaptionProvider: () => memory.StyleCaption);
+    styleCaptionProvider: () => memory.StyleCaption, voiceSettings: voiceSettings);
 ConsoleLog.Write("voice", $"Voice mode: {voiceMode.ToString().ToLowerInvariant()}.",
     voiceMode == ConsoleVoiceMode.Fixed ? ConsoleColor.Green : ConsoleColor.Yellow);
 using var shutdown = new CancellationTokenSource();

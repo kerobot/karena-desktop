@@ -1,123 +1,276 @@
-# Phase 0: 耳スパイク
+# Karena Desktop
 
-## Phase 1: 統合コンソール
+## 現在の構成
 
-`IntegrationConsole` は Windows の既定マイクを 16 kHz モノラルで常時取得し、Silero VAD の無音区切り、Whisper の日本語認識、ウェイクワード「カレナ」判定、ローカル LLM の応答、口 API 再生までを色分け・時刻付きログで表示します。音声はファイルに保存しません。認識イベントは Bridge 互換 NDJSON として標準出力へ出し、ログは標準エラーへ出します。既定は llama-server、`--bridge` では標準入出力上の `BridgeSession` を使います。橋の SSH 接続・ホスト鍵検証は呼び出し側で設定してください。
+このリポジトリは `IntegrationConsole` を中心にした**ローカル・ブラウザー優先**の会話アプリです。ブラウザーUIは `http://127.0.0.1:9879/` で配信し、統合コンソールがマイク取得、VAD・音声認識、ローカル llama-server、文単位の音声合成、任意のカメラ取得を連携します。サービスはループバック限定・認証付きで運用し、音声はメモリ上で処理して保存しません。
 
-各コンソールアプリは入出力を BOM なし UTF-8 に設定します。合成時の caption などログ中の JSON は、文字化けを避けるため日本語を `\uXXXX` にエスケープして表示します（JSON として読み取れば元に戻せます）。認識テキストなど JSON 以外のログは対象外です。PowerShell 側でそれらが文字化けする場合は、起動前に `[Console]::OutputEncoding = [Text.Encoding]::UTF8` を実行してください。橋モードの NDJSON は UTF-8 バイト列で標準出力へ書き、診断ログは標準エラーへ分離します。
+| 構成 | 推奨設定・動作 |
+|---|---|
+| 音声合成 | 公式 Irodori TTS を `127.0.0.1:8088` で起動し、MouthSpike からローカル指定の voice を選択 |
+| ローカル LLM | Vulkan 対応 `llama-server` と IQ3_M GGUF。起動時に `--n-cpu-moe 24` を指定 |
+| 発話 | 生成・音声再生とも文単位ストリーミングが既定で有効 |
+| メモリ | 入室時に「記憶をリセットして始める」を選ぶと、関係性 state・要約・プロセス内履歴をリセット（設定ファイルは保持） |
 
-### 起動
+- `IntegrationConsole`: 統合実行部と認証付き Web API/UI。ローカルマイクを使い、他の部品を連携します。
+- `MouthSpike`、`EarSpike`、`EyeSpike` / `EyeSpike.Core`: Phase 0 スパイクから始まり、現在も統合経路で使用します。名前だけを理由に不要と判断しないでください。
+- `ChatApp`: 比較用に残す独立した WPF 会話クライアント。主画面ではありません。
+- `Bridge`: 任意の UTF-8 NDJSON transport。SSH 認証とホスト鍵検証はアプリ外で設定します。
 
-1. .NET 10 SDK、Vulkan 対応ドライバー、Windows の既定マイクを用意し、`dotnet build IntegrationConsole/IntegrationConsole.csproj -c Release`、`dotnet build ChatApp/ChatApp.csproj -c Release` と `dotnet build MouthSpike/MouthSpike.csproj -c Release` を実行します。
-2. MouthSpike、Irodori-TTS、llama-server、必要に応じて EyeSpike をそれぞれ起動します。MouthSpike の HTTP API は `dotnet run --project MouthSpike -c Release -- --serve` で起動し、`127.0.0.1:9878` のみで待ち受けます。EyeSpike は既定でカメラ OFF のため、キャプチャ前に画面で ON にします。llama-server の準備は次節を参照してください。
-3. シークレット管理から `EAR_SPIKE_API_TOKEN`、`MOUTH_SPIKE_API_TOKEN`、`IRODORI_TTS_TOKEN`、`LLAMA_API_KEY`、目を使う場合は `EYE_SPIKE_TOKEN` を環境変数に設定します。`LLAMA_API_KEY` は llama-server と統合コンソールに同じ値を設定します（`--bridge` では不要）。モデルのパスは `SILERO_VAD_MODEL` と `WHISPER_MODEL` に設定してください。値をソース、コマンド履歴、ログに残さないでください。
-4. `dotnet run --project IntegrationConsole -c Release` を実行します。マイク使用中は赤い表示が出ます。`Ctrl+Shift+F9` でグローバルミュートを切り替えます。ホットキー登録に失敗した場合は、コンソールにフォーカスして `M` を押します。Ctrl+C で終了します。
-5. 目を単発取得する場合は、別コンソールで `dotnet run --project IntegrationConsole -c Release -- --capture-eye` を実行します。ログには解像度と遅延のみを出し、画像を表示・保存しません。
+主な操作画面はブラウザーです。WPF は比較用の別クライアントであり、イベントストリームは同時に1クライアントだけ接続できます。
 
-### Phase 4: 会話画面
+## Windows ローカル PC の構築と順次起動
 
-`ChatApp` は会話ログとテキスト入力を表示する Windows WPF クライアントです。音声入力は引き続き `IntegrationConsole` が担当します。上記の手順で統合コンソールを起動したまま、別の PowerShell で `EAR_SPIKE_API_TOKEN` を同じ値に設定し、`dotnet run --project ChatApp -c Release` を実行してください。テキスト入力も音声入力と同じ脳・文単位の口ストリームを通ります。認証付きの会話 API は既存の `127.0.0.1:9879` だけで待ち受けます。
+以下は Windows 11 x64 で、上から順に構築して会話を始める手順です。ローカルサービスはすべて `127.0.0.1` に限定し、トークン認証を維持してください。モデル、音声、画像、設定、メモリはこのリポジトリに置かないでください。
 
-部屋背景・カレナ画像・表情差分は `%LOCALAPPDATA%\karena-desktop\images` に置くと読み込まれます。ファイル名は `room.png`、`karena.png`、`happy.png`、`blushing.png`、`wateryeyes.png` です。任意で `blink.png` を置くと瞬き差分にも使います。推奨サイズは背景が 1920×1080 などの 16:9、カレナ画像が透過 PNG の縦長 3:4〜4:5（座り姿全体を含むもの）、表情・瞬き差分がカレナ画像と同じキャンバス・比率で顔の位置と大きさを揃えたものです。背景やキャラクター画像が無い場合はグラデーション背景や描画プレースホルダーを使い、表情差分が無い場合は `karena.png` にフォールバックします。呼吸・瞬きは常時動作し、発話中は口の簡易アニメーションを動かします。画像ファイルはリポジトリに追加しないでください。
+### 1. 前提条件とツール
 
-認証トークンは既定で `EAR_SPIKE_API_TOKEN`、API URL は `http://127.0.0.1:9879/` です。URL を `KARENA_CHAT_API_URL` で変更する場合も loopback HTTP 以外には接続しません。画面には親密度と湿度レベルを表すハートを表示し、ログの地の文／会話部／けろの発話を分けて表示します。
+- Windows 11 x64、使用する AMD/NVIDIA GPU のメーカー提供 Vulkan ドライバー、マイクと再生デバイス。カメラは任意です。実機 GPU・ドライバーでの動作は別途確認してください。
+- .NET 10 SDK x64、Git、PowerShell 7。
+- Python 3.12 以上と `uv` は[公式の uv 手順](https://docs.astral.sh/uv/getting-started/installation/)から導入し、`python --version` と `uv --version` を確認します。
+- Vulkan backend 対応の Windows `llama-server` バイナリ。[llama.cpp の公式 Releases](https://github.com/ggml-org/llama.cpp/releases)から入手し、選んだバイナリで `llama-server --version` が成功することを確認します。必要なら Vulkan backend を有効にしたビルドを用意してください。
+- 公式 [Irodori-TTS-Server](https://github.com/Aratako/Irodori-TTS-Server) をローカル Python で実行する場合は Python 3.12 以上と `uv`。この Windows 構成では上流が案内する `cpu` backend を使います（同サーバーの AMD ROCm 手順は Linux 向け）。初回起動時に既定の Irodori-TTS v5-Small model と tokenizer が Hugging Face から取得されます。取得元・ライセンス・必要なディスク容量を事前に確認してください。
+- Silero VAD と Whisper のモデル。カメラを使った画像理解は任意で、別途 llama.cpp 互換の画像 projector が必要です。
 
-デザイン比較用のブラウザー版も同じ API で利用できます。統合コンソールを起動した状態で `http://127.0.0.1:9879/` をブラウザーで開き、`EAR_SPIKE_API_TOKEN` の値を入室画面に入力してください。トークンはページを開いている間だけメモリ上に保持し、認証付きのテキスト送信・会話イベント・状態・画像取得に使います。ブラウザー版も音声入力・発話は統合コンソールに任せます。WPF版と同時に使う場合はイベントストリームが一つしか接続できないため、会話表示クライアントはどちらか一方を使ってください。
+### 2. アプリとモデルの配置
 
-部屋画像・カレナ画像・表情差分はWPF版と共通で `%LOCALAPPDATA%\karena-desktop\images` に置きます（`room.png`、`karena.png`、`happy.png`、`blushing.png`、`wateryeyes.png`、任意の `blink.png`）。画像は認証付きの許可リスト経由で配信し、未配置の場合は背景・キャラクターのプレースホルダーを表示します。静的ファイルとAPIは `127.0.0.1` でのみ配信されます。外部公開や別オリジンからの接続には対応しません。
-
-区間ログには VAD 終了、認識時間、ウェイクワード、橋の往復時間と両端の発話 ID、TTS 合成・再生、発話終了から再生開始までの概算レイテンシが含まれます。サービス仕様、HTTP エラー、NDJSON の詳細は [`docs/phase-1-apis.md`](docs/phase-1-apis.md) を参照してください。橋モードでは標準出力・入力を SSH トランスポートに接続し、診断ログは標準エラーへ分離します。
-
-### ローカル LLM
-
-Gemma 4 26B-A4B uncensored の mradermacher imatrix i1-IQ2_M を選定しています。入手前に配布元・ライセンスを確認し、モデルをリポジトリ外に置いて `Get-FileHash -Algorithm SHA256 <モデルパス>` が `9bc83316fdf25aa05bfdd610da19257d9f87cade23f3f50d149bda5935f3bbd3` と一致することを確認してください。モデルは自動取得しません。
-
-Vulkan 対応 llama-server の、`/v1/chat/completions/input_tokens` に対応したビルドを用意します。シークレット管理から `LLAMA_API_KEY` を設定した同一端末で次のように起動します（モデルパスは自分の環境に合わせる）。APIキーを引数に渡さず、環境変数で認証を有効にします。`--bridge` 以外の統合コンソールも同じキーを必要とし、接続先は `http://127.0.0.1:8080` 固定です。
+アプリのソースは任意の作業ディレクトリ、モデルとユーザーデータは `%LOCALAPPDATA%\karena-desktop` 以下に置きます。次の例は初回取得・配置先を作ります。
 
 ```powershell
-llama-server -m <モデルパス> -dev Vulkan0 -ngl 99 -c 8192 --parallel 1 -ctk q8_0 -ctv q8_0 -fa on --host 127.0.0.1 --port 8080 --no-context-shift
+$repo = Join-Path $HOME "src\karena-desktop"
+New-Item -ItemType Directory -Force (Split-Path $repo) | Out-Null
+git clone https://github.com/kerobot/karena-desktop.git $repo
+Set-Location $repo
+$localRoot = Join-Path $env:LOCALAPPDATA "karena-desktop"
+$models = Join-Path $localRoot "models"
+New-Item -ItemType Directory -Force `
+    (Join-Path $models "brain"), (Join-Path $models "ear"), `
+    (Join-Path $localRoot "images") | Out-Null
+dotnet --version
+dotnet build IntegrationConsole -c Release
 ```
 
-応答は人格プロンプトとメモリ内の会話履歴を使い、temperature 0.7、top-p 0.9、repeat-penalty 1.05、出力上限256トークンで生成します。毎回 llama-server に入力全体のトークン数を問い合わせ、出力枠と余裕32トークンを含め8192以内になるまで古い発話と返事のペアを削除します。現在の発話だけで超過する場合やサーバーエラー時は発話せず、耳の処理を続けます。会話履歴はプロセス終了時に要約して保存します。サーバー側のプロンプト保存・詳細ログは有効にしないでください。
+`dotnet --version` は `10.x` を示す必要があります。モデルを配布元の説明に従って取得し、以下のパスへ手動で置きます。アプリはこれらを自動取得しません。
 
-短い返事を得るため推論モードの無効化を要求します。応答の `content` が空の場合は一度再試行し、それでも空や形式不正なら定型の再依頼を読み上げます。`reasoning_content` は読み上げず、失敗した会話は履歴に追加しません。形式エラー時は例外の安全な説明・自アプリのスタック・応答の型や `finish_reason` の種別のみをログに出し、受信した本文やトークンは出しません。モデルや llama-server のバージョンにより推論抑止が効かない場合は実機で設定を確認してください。
+| 用途 | 配置先の例 | 内容 |
+|---|---|---|
+| 脳 | `%LOCALAPPDATA%\karena-desktop\models\brain\<model>.gguf` | 使用許諾と hash を確認した IQ3_M 量子化 GGUF |
+| Silero VAD | `%LOCALAPPDATA%\karena-desktop\models\ear\silero_vad.onnx` | [Silero v5 `silero_vad.onnx`](https://github.com/snakers4/silero-vad/blob/master/src/silero_vad/data/silero_vad.onnx)。別の旧 ONNX 名ではなくこのファイルを使用 |
+| Whisper | `%LOCALAPPDATA%\karena-desktop\models\ear\ggml-large-v3-turbo-q5_0.bin` | [whisper.cpp GGML 配布先](https://huggingface.co/ggerganov/whisper.cpp/tree/main)から選んだ日本語向け GGML model。例の名前と同じファイルを使うか、後述の環境変数を実ファイルへ合わせる |
+| 参照音声（公式 TTS） | `<Irodori-TTS-Server clone>\voices\<voice-name>.wav` | 使用権のあるローカル WAV。拡張子を除くファイル名が TTS の voice 名。上流 server の仕様・制限に合う音声を使う |
+| 参照音声（native fallback のみ） | `%LOCALAPPDATA%\karena-desktop\reference.wav` | 公式 TTS 経路では不要。native 経路の固定 voice で使う場合だけ置く |
+| Web 画像（任意） | `%LOCALAPPDATA%\karena-desktop\images\` | `room.png`、`karena.png`、`happy.png`、`blushing.png`、`wateryeyes.png`、任意の `blink.png`。人物画像を置かなくても placeholder で起動可能 |
 
-### 人格・長期記憶
+### 3. 公式 Irodori TTS サーバーを取得・設定
 
-既定で有効です。人格・関係性・要約・湿度設定は `%LOCALAPPDATA%\karena-desktop\memory` に作られる `personality.txt`、`state.json`、`summaries.jsonl`、`humidity.json` で管理します。ファイルは手動で編集・リセットできます。欠けた人格・状態・湿度設定は既定値で作成され、ログに記録されます。これらのファイルは外部サービスへ送らず、リポジトリには追加しないでください。
-
-ブラウザーの入室画面で「記憶をリセットして始める」を選び、確認すると、入室前に関係性・長期要約・サーバー内の短期会話履歴が初期化されます。キャンセル時は入室しません。人格と湿度設定は保持されます。`state.json` と存在する `summaries.jsonl` は先に記憶ディレクトリ内の `backups/日時-固有ID/` に元のファイル名でコピーされ、退避先はログにも表示されます。退避ファイルにも個人の記憶が含まれるため、リポジトリに追加しないでください。`INTEGRATION_MEMORY_DIR` を指定した場合もそのディレクトリ内に退避します。
-
-プロセス終了時に脳が会話を要約し、逐語録ではなく事実・約束・関係性の変化を `summaries.jsonl` に追記します。起動時は既定で直近3件を人格プロンプトへ追加します。`INTEGRATION_MEMORY_SUMMARY_COUNT` で0～20件に変更できます。要約生成に失敗しても会話は継続し、失敗をログに残します。関係性の状態更新は要約と同時に行い、親密度と恥ずかしさ・興味は一回につき最大1、経験段階は一段階までの変化に制限します。
-
-長い会話では、既定で履歴が3000トークンを超えると古い部分を非同期で要約し、直近6往復をそのまま残します。この短期要約はセッション内だけで、記憶ファイルには保存しません。終了時の長期要約には圧縮後の履歴を使います。閾値・保持往復数の変更と無効化には、次の環境変数を使用します。
-
-`--bridge` モードでも手動編集した状態に応じた style-caption を使いますが、会話要約は直接 LLM を使う通常モードの終了時のみ生成します。
-
-`state.json` の親密度を下限として `humidity.json` の style-caption とタグ強度上限を選びます。新規設定の親密度しきい値は 0 / 2 / 4 / 8 です。既存の `humidity.json` は上書きしないため、以前の設定を使っている場合は手動でしきい値やタグ許可リストを編集してください。通常モードでは、明示的な親密表現、継続を示す短い発話に限った直前の会話、生成された既知タグの強度を使う簡易判定で、経験段階に応じた上限まで一時的に湿度を上げます。文脈より2段階以上強いタグは場面判定に使いません。自然言語の完全な意図判定ではなく、判定できなければ親密度の下限に戻ります。場面の判定は発話ごとにやり直し、選択レベル・理由・推定強度をログに出します。`INTEGRATION_HUMIDITY_SCENE=0`（または `false`）なら親密度のみで判定します。
-
-応答タグは同ファイル内の `tagStrengths` の許可リストと上限で検証し、許可されないタグは読み上げ前に除去します。ストリーミング再生の style-caption は最初の文の送信時に確定するため、それ以降のタグによる変化は同じ再生の声には反映されません。固定モードの参照音声・voice-caption・seed `371262051296519782` は変わらず、style-caption のみ切り替わります。`INTEGRATION_MEMORY=0`（または `false`）で従来の人格・声・応答タグ処理に戻せます。保存場所は `INTEGRATION_MEMORY_DIR` で変更できます。
-
-「見て」「見てください」などの明示的な依頼時のみ EyeSpike から一枚取得して LLM に送ります。カメラ ON、`EYE_SPIKE_TOKEN`、画像入力に対応したモデルと対応する multimodal projector（llama-server の `--mmproj`）が必要です。対応物の出どころ・ライセンス・ハッシュと追加 VRAM を使用前に確認してください。OFF、未設定、非対応や画像を含めたコンテキスト超過時は応答に失敗し、画像をファイルや履歴に保存しません。自然言語の完全な意図判定ではなく、上記の言い回しを認識する簡易判定です。
-
-### 会話モードと声の調整
-
-「カレナ」で会話モードが始まり、以後はウェイクワードなしでも応答します。口の再生が正常終了するたびに期限をリセットし、期限切れ後は再びウェイクワードが必要です。開始・終了と残り時間はログで確認できます。`CONVERSATION_TIMEOUT_SECONDS`（IntegrationConsole の環境変数、整数1～86400、既定30秒）で変更できます。再生ガードや無音フィルターは会話モード中も有効です。
-
-既定は**固定モード**です。下記の手順で作った参照音声、seed `371262051296519782`、style-caption「明るく元気に、親しみを込めて話す。好きな人と話すときは少し甘く、照れたような柔らかさが混じる。」を使います。参照音声の生成時とランダム探索時は voice-caption「アニメっぽい元気で明るい女の子の声。少し高めだが高すぎない。」を使います。これは `MouthSpike --serve` を含む既定条件です。
-
-CLIと口APIサーバーは同じ `IrodoriTtsClient` を使用し、統合コンソールは口APIを通じて同じ合成経路に到達します。各入口での優先順位は **CLI オプションまたは `/speak` リクエスト > MouthSpike 環境変数 > 固定既定値**です。環境変数は `IRODORI_TTS_VOICE_CAPTION`、`IRODORI_TTS_STYLE_CAPTION`、`IRODORI_TTS_SEED` を MouthSpike プロセスに設定します。seedを整数で指定すると固定され、`random` は発話ごとにランダムseedを生成します。API は `voiceCaption`、`styleCaption`、整数の `seed` または `randomSeed: true` を受け付けます。`randomSeed: true` と `seed` の同時指定はエラーです。
-
-既定では文章を句読点・改行で分割し、短い文は約20文字以上になるまで結合します。最初のチャンクから再生し、次のチャンクを一つだけ先行合成します。全チャンクで同じ声の条件を使い、発話中のガードはチャンク間も維持します。途中の合成に失敗した場合は残りを再生せず、口APIはエラーを返します。ログにはチャンク数・文字数・合成時間と受付から最初の再生開始までの時間を表示します。従来の全文合成に戻すには `MOUTH_SPIKE_SENTENCE_STREAMING=0` を指定します。
-
-文頭の話し方タグは後続チャンクにも引き継ぎ、短いチャンクでは追加するタグを抑えます。息やため息などの区切りタグは複製しません。合成に送る各チャンクのテキストと style-caption は口のログに出るため、秘密情報を含めないでください。`MOUTH_SPIKE_TAG_CARRYOVER=0` で引き継ぎを無効にできます。
-
-`IRODORI_TTS_API_MODE` は全入口共通の経路設定です。未指定時は従来どおり Rust/native (`rust` または旧名 `native`) を使い、公式 Irodori-TTS-Server には `official`（旧名 `openai-compatible`）を指定します。Rust の既定接続先は `http://127.0.0.1:9880/`、公式の既定接続先は `http://127.0.0.1:8088/` です。公式経路の既定 model / voice は `irodori-tts` / `karena` で、サーバー側に `voices/karena.wav` を置きます。公式サーバーは `IRODORI_TTS_TOKEN` と同じキーで認証し、127.0.0.1 のみにバインドしてください。公式経路の設定例は次のとおりです（token はシークレット管理から設定します）。
+上流の [Irodori-TTS-Server README](https://github.com/Aratako/Irodori-TTS-Server#readme) に従い、別の作業ディレクトリへ取得して依存関係を導入します。上流の `.env.example` をコピーし、`.env` はローカルにだけ保持します。
 
 ```powershell
+$localRoot = Join-Path $env:LOCALAPPDATA "karena-desktop"
+$tools = Join-Path $localRoot "tools"
+New-Item -ItemType Directory -Force $tools | Out-Null
+git clone https://github.com/Aratako/Irodori-TTS-Server.git `
+    (Join-Path $tools "Irodori-TTS-Server")
+Set-Location (Join-Path $tools "Irodori-TTS-Server")
+uv sync --extra cpu
+Copy-Item .env.example .env
+notepad .env
+```
+
+上流 `.env.example` を元に、少なくとも次の行を `.env` に設定します。`IRODORI_API_KEY` は強いローカルトークンへ置換してください。
+
+```dotenv
+IRODORI_HOST=127.0.0.1
+IRODORI_PORT=8088
+IRODORI_API_KEY=<local-secret>
+IRODORI_HF_CHECKPOINT=Aratako/Irodori-TTS-v5-Small
+IRODORI_MODEL_NAME=irodori-tts
+IRODORI_VOICES_DIR=voices
+```
+
+上流サンプルは bind address が `0.0.0.0` で token 認証がコメントアウトされているため、**必ず loopback に変更し認証を有効化**してください。voice を用意した場合は `voices\<voice-name>.wav` を置きます。既定の Hugging Face model は初回合成時に取得されます。local checkpoint を使う場合、上流の説明どおり `model.safetensors` と同じ階層にその model 用 `tokenizer\` directory が必要です。`.env` のアクセス権を制限し、コミット・ログ出力しません。
+
+### 4. 起動前の環境変数
+
+秘密値は実値をコマンドへ直書きせず、秘密管理から各 PowerShell プロセスへ渡します。対話入力が可能なら、各ターミナルで次の補助関数を定義し、必要な token を入力できます。値は画面に表示せず、そのターミナルのプロセス環境だけに設定します。
+
+```powershell
+function Set-ProcessSecret([string]$Name) {
+    $secure = Read-Host $Name -AsSecureString
+    $credential = [System.Net.NetworkCredential]::new("", $secure)
+    [Environment]::SetEnvironmentVariable($Name, $credential.Password, "Process")
+}
+```
+
+アプリの **通常会話に必須**の IntegrationConsole variables:
+
+| 環境変数 | 値 |
+|---|---|
+| `EAR_SPIKE_API_TOKEN` | IntegrationConsole / browser 用の任意の強い local token |
+| `MOUTH_SPIKE_API_TOKEN` | MouthSpike API 用の強い local token |
+| `IRODORI_TTS_TOKEN` | 公式 TTS `.env` の `IRODORI_API_KEY` と同じ秘密値 |
+| `LLAMA_API_KEY` | llama-server と IntegrationConsole で一致する強い local token |
+| `SILERO_VAD_MODEL` | 配置した `silero_vad.onnx` のフルパス |
+| `WHISPER_MODEL` | 配置した Whisper GGML model のフルパス |
+
+個人設定はローカル環境変数、アプリの `%LOCALAPPDATA%\karena-desktop\memory\personality.txt` / `humidity.json`、または TTS server 側の `voices` に置きます。共有ファイルへ個人値を書かないでください。
+
+| 環境変数 | 適用先・用途 |
+|---|---|
+| `INTEGRATION_VOICE_CAPTION`、`INTEGRATION_VOICE_SEED` | IntegrationConsole の local voice 条件（seed は符号なし64-bit integer）。voice caption は native TTS 経路で使い、公式経路では選択した server-side voice を使うため送信しません。固定 mode が既定。`INTEGRATION_VOICE_MODE=random` は発話ごとの random seed |
+| `INTEGRATION_STYLE_CAPTION` | memory を無効にした時の style fallback。memory 有効時は local `humidity.json` の現在レベルが優先 |
+| `INTEGRATION_WHISPER_PROMPT` | 組み込み wake-word prompt の後ろに追加する local 認識語彙。wake word 自体は変更しない |
+| `IRODORI_TTS_API_MODE`、`IRODORI_TTS_URL`、`IRODORI_TTS_MODEL`、`IRODORI_TTS_VOICE` | MouthSpike の接続 mode / URL / model / voice。公式 route を使う場合はそれぞれ `official`、`http://127.0.0.1:8088/`、`irodori-tts`、`voices\<voice-name>.wav` の拡張子なし部分を指定 |
+| `MOUTH_SPIKE_API_URL`、`CONVERSATION_TIMEOUT_SECONDS` | Mouth API 接続先（既定 `http://127.0.0.1:9878/`）、wake word 後の会話継続秒数（既定 `30`、範囲 `1`～`86400`） |
+| `EAR_VAD_THRESHOLD`、`EAR_MIN_SPEECH_MS`、`EAR_MIN_WAKE_ONLY_SPEECH_MS`、`EAR_NO_SPEECH_THRESHOLD` | Ear の発話閾値調整。既定値と範囲は[調整表](#自己ループ対策の調整)を参照 |
+| `INTEGRATION_BRAIN_STREAMING`、`INTEGRATION_HISTORY_COMPRESSION`、`INTEGRATION_HISTORY_COMPRESSION_TOKENS`、`INTEGRATION_HISTORY_RECENT_TURNS` | brain streaming と会話履歴圧縮の切り替え・閾値・保持数。既定値と範囲は[調整表](#自己ループ対策の調整)を参照 |
+| `INTEGRATION_MEMORY`、`INTEGRATION_MEMORY_DIR`、`INTEGRATION_MEMORY_SUMMARY_COUNT`、`INTEGRATION_HUMIDITY_SCENE` | Memory の有効化、保存場所、要約件数（0～20）、scene に応じた humidity 調整。有効時の既定保存先は `%LOCALAPPDATA%\karena-desktop\memory` |
+| `MOUTH_SPIKE_SENTENCE_STREAMING`、`MOUTH_SPIKE_TAG_CARRYOVER`、`MOUTH_GUARD_TAIL_MS` | MouthSpike の文分割再生、文頭 tag の継続、発話ガード猶予。既定は順に `1`、`1`、`1500` |
+| `IRODORI_TTS_VOICE_CAPTION`、`IRODORI_TTS_STYLE_CAPTION`、`IRODORI_TTS_SEED`、`IRODORI_TTS_REFERENCE_AUDIO` | MouthSpike 直接 CLI/native 利用時の追加指定。統合コンソール経由では上記 `INTEGRATION_*` の設定を使う |
+| `BRIDGE_LOCK_PATH` | Bridge mode のみ。単一起動 lock file の配置先 |
+
+### 5. ターミナルごとの順次起動
+
+各サーバーを**別々の PowerShell 7 ターミナル**で起動し、起動確認後に次へ進みます。アプリ側の API は loopback 固定です。秘密値を設定するターミナルでは上記 `Set-ProcessSecret` 関数を定義してから呼び出してください。
+
+**ターミナル1 — 公式 TTS server**: server clone directory で、上流 README の local Windows 手順に従い起動します。
+
+```powershell
+$localRoot = Join-Path $env:LOCALAPPDATA "karena-desktop"
+Set-Location (Join-Path $localRoot "tools\Irodori-TTS-Server")
+uv run --no-sync python -m irodori_openai_tts --host 127.0.0.1 --port 8088
+```
+
+上流が案内する `http://127.0.0.1:8088/health` が応答し、server 起動ログで port `8088` の listen を確認したら続行します。model は標準設定で初回合成時に取得・load されるため、初回の会話では完了を待ちます。停止はこのターミナルで Ctrl+C。
+
+**ターミナル2 — IQ3_M の脳 server**: Vulkan 対応 llama.cpp release の `llama-server.exe` が PATH にあることを確認します。model path の `<model>` を実際の GGUF ファイル名へ置き換え、秘密入力後に起動します。
+
+```powershell
+$repo = Join-Path $HOME "src\karena-desktop"
+Set-Location $repo
+Set-ProcessSecret LLAMA_API_KEY
+$brain = Join-Path $env:LOCALAPPDATA "karena-desktop\models\brain\<model>.gguf"
+llama-server -m $brain -dev Vulkan0 -ngl 99 --n-cpu-moe 24 -c 8192 --parallel 1 -ctk q8_0 -ctv q8_0 -fa on --host 127.0.0.1 --port 8080 --api-key $env:LLAMA_API_KEY --no-context-shift
+```
+
+起動ログで model load 完了と `127.0.0.1:8080` の listen を確認します。別ターミナルから `Test-NetConnection 127.0.0.1 -Port 8080` を実行し、`TcpTestSucceeded: True` なら続行します。`--api-key` に渡す値はプロセス引数から見える可能性があるため、Windows の process access を制限してください。停止は Ctrl+C。
+
+**ターミナル3 — MouthSpike の口 API**: repository root で起動します。`IRODORI_TTS_TOKEN` はターミナル1の `.env` に設定した `IRODORI_API_KEY` と同じ値です。`<voice-name>` は TTS server の `voices` directory に配置したファイル名（拡張子を除く）へ置換してください。
+
+```powershell
+$repo = Join-Path $HOME "src\karena-desktop"
+Set-Location $repo
+$health = Invoke-WebRequest "http://127.0.0.1:8088/health"
+if ($health.StatusCode -ne 200) { throw "Irodori TTS health check failed." }
 $env:IRODORI_TTS_API_MODE = "official"
 $env:IRODORI_TTS_URL = "http://127.0.0.1:8088/"
 $env:IRODORI_TTS_MODEL = "irodori-tts"
-$env:IRODORI_TTS_VOICE = "karena"
+$env:IRODORI_TTS_VOICE = "<voice-name>"
+Set-ProcessSecret IRODORI_TTS_TOKEN
+Set-ProcessSecret MOUTH_SPIKE_API_TOKEN
+dotnet run --project MouthSpike -c Release -- --serve
 ```
 
-公式経路は `POST /v1/audio/speech` に `model`、`input`、`voice`、`response_format` と、`irodori` 内の `style_caption` / `seed` を送信します。参照音声はサーバーの `voice` で選択するため、ローカル参照音声や voice-caption は送られません。固定モードでは既定の style-caption と seed `371262051296519782` を使い、ランダムモードでも従来どおり seed を発話ごとに変更します。Rust 経路は引き続き `POST /v1/irodori/synthesize` と従来の参照音声・caption の扱いを使います。起動時の `TTS configuration` と各合成の `synthesis voice` ログには経路、実際の endpoint、voice、caption の送信有無と送信値、seed を表示します（token は出力しません）。
+`Mouth API listening on 127.0.0.1:9878.` が出たら続行します。停止は Ctrl+C。
 
-統合コンソールは既定で `fixed` モードとなり、承認済みのvoice/style captionとseedをリクエストへ明示して送ります。Rust 経路では MouthSpike が固定時に voice caption を参照音声に置き換えます。公式経路では `voice=karena` がサーバー側参照音声を選択し、voice-caption は送信しません。声探しを行う場合は `--voice-mode random` または `INTEGRATION_VOICE_MODE=random` を指定します。コマンドライン指定は環境変数より優先されます。ランダムモードでは Rust 経路は参照音声を使わずcaptionを維持し、mouth APIが各発話のseedを生成して応答します。公式経路もseedを発話ごとに変更します。起動時に現在のモードを表示し、stderrにはUnicodeエスケープした実際の `/speak` JSONボディ（tokenを含まない）を診断用に出力します。応答後の `[mouth]` 行にはモードと実際に使用されたseed・captionが表示されます。
-
-### 参照音声の生成と配置
-
-1. 同一PC上でトークン認証付きの Irodori ネイティブAPIを起動し、`IRODORI_TTS_TOKEN` を設定します。参照音声は合成音声のみを保存し、マイク録音は保存しません。以下は PowerShell の例です。トークンをコマンド履歴やファイルに書かないでください。
-2. 次のコマンドで基準文を**参照音声なし**で合成し、既定の `%LOCALAPPDATA%\karena-desktop\reference.wav` に保存します。内容を試聴してから使用してください。リポジトリには追加しません。
+**ターミナル4 — IntegrationConsole の耳と Web API**: model path を配置に合わせ、token はターミナル2・3で使った値と一致させます。
 
 ```powershell
-$dir = Join-Path $env:LOCALAPPDATA "karena-desktop"
-New-Item -ItemType Directory -Force -Path $dir | Out-Null
-$body = @{
-    text = "こんにちは、けろ。カレナだよ。今日も一緒に頑張ろうね。"
-    seed = [UInt64]371262051296519782
-    voice_caption = "アニメっぽい元気で明るい女の子の声。少し高めだが高すぎない。"
-    style_caption = "明るく元気に、親しみを込めて話す。好きな人と話すときは少し甘く、照れたような柔らかさが混じる。"
-    response_format = "wav"
-} | ConvertTo-Json -Compress
-$headers = @{ Authorization = ("Bearer " + $env:IRODORI_TTS_TOKEN) }
-Invoke-WebRequest "http://127.0.0.1:9880/v1/irodori/synthesize" -Method Post `
-    -Headers $headers -ContentType "application/json; charset=utf-8" `
-    -Body ([Text.Encoding]::UTF8.GetBytes($body)) -OutFile (Join-Path $dir "reference.wav")
+$repo = Join-Path $HOME "src\karena-desktop"
+Set-Location $repo
+$env:SILERO_VAD_MODEL = Join-Path $env:LOCALAPPDATA "karena-desktop\models\ear\silero_vad.onnx"
+$env:WHISPER_MODEL = Join-Path $env:LOCALAPPDATA "karena-desktop\models\ear\ggml-large-v3-turbo-q5_0.bin"
+Set-ProcessSecret EAR_SPIKE_API_TOKEN
+Set-ProcessSecret MOUTH_SPIKE_API_TOKEN
+Set-ProcessSecret LLAMA_API_KEY
+# 個人設定の例。使う値に置換して必要な行だけ設定する:
+# $env:INTEGRATION_VOICE_CAPTION = "<local-voice-description>"
+# $env:INTEGRATION_STYLE_CAPTION = "<local-speaking-style>"
+# $env:INTEGRATION_VOICE_SEED = "<unsigned-64-bit-integer>"
+# $env:INTEGRATION_WHISPER_PROMPT = "<local-recognition-terms>"
+# カメラを使う場合のみ:
+# Set-ProcessSecret EYE_SPIKE_TOKEN
+dotnet run --project IntegrationConsole -c Release
 ```
 
-3. Rust 経路で MouthSpike と Irodori を同じPC・同じファイルシステム上で起動します。別の場所を使う場合は MouthSpike の `IRODORI_TTS_REFERENCE_AUDIO` に両プロセスが読めるローカルの**絶対パス**を設定します。ファイルがない場合、固定モードはエラー（口APIは503）となり、無言で別の声には切り替わりません。`IRODORI_TTS_REFERENCE_AUDIO=none` は Rust 経路で参照音声を明示的に無効化し、caption に戻します。公式経路ではこのローカル参照音声設定を使わず、サーバー側の `voices/karena.wav` を `IRODORI_TTS_VOICE=karena` で選択します。
-4. 統合コンソールの既定 `fixed` で「カレナ、こんにちは」「今日はいい天気だね」「また明日ね」など異なる文章を発話し、応答を聞き比べます。Rust 経路の口ログでは `referenceAudio: true`、固定seed、style captionを、公式経路では `apiMode: official`、endpoint、voice、固定seed、style captionを確認します。次に `--voice-mode random` で起動し、Rust 経路では `referenceAudio: false`、両経路でランダムseedになることを確認します。実際の声色の安定性は実機での聴取が必要です。
+`Authenticated chat API available on 127.0.0.1:9879.` と `Microphone active` が出たらブラウザーを開きます。ブラウザーの入室画面には同じ秘密管理から取得した `EAR_SPIKE_API_TOKEN` を入力し、マイク使用中表示を確認します。発話を開始する wake word は `カレナ`。ミュートは `Ctrl+Shift+F9`、global hotkey が登録できない場合は IntegrationConsole に focus して `M` です。停止は Ctrl+C。音声サンプルは保存されません。
 
-採用理由: 対象の [Irodori-Rust の native API 実装](https://github.com/HELPMEEADICE/Irodori-Rust/blob/9370067e990805fe9af3a9067979022bc5b71a3f/src/server.rs) は `reference_audio` にサーバー側ローカルパスを受け付け、参照音声と `voice_caption` の併用を拒否します。そのため native API に参照パスと style caption を送り、voice caption は省略します（口API応答の `voiceCaption` は空文字）。グローバルな参照音声切替ではなく発話ごとの指定を使うため、固定とランダムを安全に切り替えられます。
+環境変数は **それを読むプロセスごと**に設定してください。上表の6項目のほか、`INTEGRATION_WHISPER_PROMPT`、`INTEGRATION_VOICE_CAPTION`、`INTEGRATION_STYLE_CAPTION`、`INTEGRATION_VOICE_SEED`、`INTEGRATION_VOICE_MODE` が local recognition/voice の主要 override です。耳の threshold、conversation timeout、memory、history compression、streaming の追加 override と default/range は下の設定表に記載しています。通常起動では未設定の任意項目は既定値のままで構いません。
 
-合成ごとに実際に送った caption と seed を口のログに出します。声探しでは `--seed random` または `IRODORI_TTS_SEED=random` を指定します。気に入った声のseedを記録し、`IRODORI_TTS_SEED`、CLIの `--seed`、またはAPIの `seed` に整数で指定して固定できます。同じseedでも文章・モデル・サーバー環境が異なると完全に同じ音声になるとは限りません。captionはログに表示されるため、秘密情報を含めないでください。
+`IntegrationConsole` 起動後、ブラウザーで `http://127.0.0.1:9879/` を開きます。camera capture は任意です。使う場合は EyeSpike の画面で camera を ON にし、IntegrationConsole process に `EYE_SPIKE_TOKEN` を設定して `dotnet run --project IntegrationConsole -c Release -- --capture-eye` を別ターミナルから実行します。取得画像は保存されません。
 
-統合コンソールの `[mouth]` 再生ログにも、口APIが返す実際の seed と caption をJSONで表示します。日本語captionはログ上では `\uXXXX` にエスケープされますが、JSONとして読み取ると元の文字列に戻ります。
+**終了順**: IntegrationConsole、llama-server、MouthSpike、公式 TTS の各ターミナルで Ctrl+C を押します。カメラを使った場合は EyeSpike の画面で OFF にしてから閉じます。
 
-脳のトークンストリーミングは既定で有効です。確定文を同じ `POST /speak` のNDJSON本文へ逐次送り、口側で1発話として扱います。先頭行は通常の `SpeakRequest`（最初の文と声設定）、以降は1行1文のJSON文字列、本文の終了が発話の終了です。声設定は最初に一度だけ解決し、前の文の再生中に次の文を先行合成します。生成待ち・合成待ちの間もガードを保持し、最後の再生終了後に猶予を適用します。生成途中で失敗した場合はそれ以降の文を追加せず、送信済みの文の再生を完了し、エラーと生成済みの部分履歴を残します。通常のJSONによる `/speak` も従来どおり使えます。この変更後は MouthSpike と統合コンソールの両方を再起動してください。
+### 推奨 llama-server 設定
 
-`[response]` の `first voice` と `[total]` は、口側で記録した最初の再生開始時刻と発話終了時刻の差です。全チャンクの合成時間合計や、後続文の待ち時間は加算しません（合成時間合計は `[mouth]` に表示）。実際の音声デバイスからの出音にはデバイス側の遅延が加わります。`INTEGRATION_BRAIN_STREAMING=0` で従来の全文生成後の合成に戻せます。
+IQ3_M GGUF は配布元、license、hash を確認してローカルに取得します。モデルは repository に含まれず、自動ダウンロードもされません。IntegrationConsole と llama-server は同じ `LLAMA_API_KEY` を使って相互認証します。llama-server は `127.0.0.1:8080` のみに bind してください。`/v1/chat/completions/input_tokens` 対応 build を使い、server-side prompt logging は無効にします。上の起動例は現在の推奨 `--n-cpu-moe 24` 設定です。
+
+### ブラウザー UI とメモリ操作
+
+ブラウザー UI は `IntegrationConsole` が `http://127.0.0.1:9879/` で配信し、`EAR_SPIKE_API_TOKEN` で認証します。チャット、状態、イベント、許可リスト内画像の取得に認証付きローカル API を使い、外部 origin は受け付けません。比較用の WPF `ChatApp` と同時に使わないでください。イベントストリームは購読者1つに制限されます。
+
+実行時メモリと persona 設定は既定でリポジトリ外の `%LOCALAPPDATA%\karena-desktop\memory` にあります。ブラウザーの入室画面で「記憶をリセットして始める」を選んで確認すると、関係性 state と要約を同じディレクトリ内へバックアップ後、state・要約・プロセス内会話履歴をリセットします。persona/configuration ファイルは保持します。確認をキャンセルすると入室しません。`INTEGRATION_MEMORY_DIR` で保存先を変更できます。メモリやバックアップには個人の会話情報が含まれるため、コミットしないでください。
+
+応答生成と音声再生の文単位ストリーミングは既定で有効です。脳は確定した文から送り、MouthSpike は一発話として受けて後続文の合成中に再生を開始します。`INTEGRATION_BRAIN_STREAMING=0` は生成ストリーミングを、`MOUTH_SPIKE_SENTENCE_STREAMING=0` は文分割再生を無効にします。詳細は [`docs/phase-1-apis.md`](docs/phase-1-apis.md) を参照してください。
+
+## 過去の Phase 0/1 検証記録
+
+以下は以前のスパイク・検証記録を残したものです。前半の推奨起動手順と混同しないでください。現在の部品/API の動作は [`docs/phase-1-apis.md`](docs/phase-1-apis.md) を参照し、古い例を使う場合は現在の環境既定値と照合してください。
+
+コンソールと NDJSON protocol の出力には UTF-8 を使用します。Bridge mode では stdout を protocol 用にし、診断ログは stderr に出します。
+
+### WPF 比較クライアント（過去の Phase 4）
+
+`ChatApp` は UI 比較のため残している独立した Windows WPF 会話クライアントです。ブラウザーと同じ認証 API に接続し、現在のブラウザー優先 UI を置き換えるものではありません。`IntegrationConsole` を起動し、WPF プロセス環境に `EAR_SPIKE_API_TOKEN` を設定して `dotnet run --project ChatApp -c Release` を実行します。イベントストリームは購読者1つのため、ブラウザーとどちらか一方を使います。
+
+部屋背景・キャラクター画像・表情差分は `%LOCALAPPDATA%\karena-desktop\images` に置くと読み込まれます。ファイル名は `room.png`、`karena.png`、`happy.png`、`blushing.png`、`wateryeyes.png`、任意の `blink.png` です。背景やキャラクター画像が無い場合はプレースホルダーを使い、表情差分が無い場合は `karena.png` にフォールバックします。画像ファイルはリポジトリに追加しないでください。
+
+ブラウザーは既定で `EAR_SPIKE_API_TOKEN` と `http://127.0.0.1:9879/` を使います。`KARENA_CHAT_API_URL` で別の loopback HTTP URL を指定できます。UI は会話状態を表示し、地の文・ユーザー入力・キャラクターの発話を区別します。
+
+ブラウザー UI が主な会話クライアントで、同じ認証 API を使います。`IntegrationConsole` 起動後に `http://127.0.0.1:9879/` を開き、入室画面で `EAR_SPIKE_API_TOKEN` を入力します。token はタブのメモリ内だけに保持します。マイク取得と音声出力は `IntegrationConsole` と `MouthSpike` が担当します。
+
+部屋・キャラクター画像は `%LOCALAPPDATA%\karena-desktop\images` に配置できます（`room.png`、`karena.png`、`happy.png`、`blushing.png`、`wateryeyes.png`、任意の `blink.png`）。画像は認証付き許可リスト経由でのみ配信し、ファイルがない場合は placeholder を使います。静的ファイルと API は loopback 限定で、外部 origin は受け付けません。
+
+ログには VAD、認識、wake-word、Bridge transport、合成、再生の所要時間が含まれます。API エラーと NDJSON の詳細は [`docs/phase-1-apis.md`](docs/phase-1-apis.md) を参照してください。Bridge mode は標準入出力を transport に使い、診断ログを stderr に分けます。
+
+### Phase 1 LLM リクエスト動作（過去の実装記録）
+
+ローカル LLM はメモリ内の会話履歴を使い、リクエスト前に llama-server へ入力 token 数を問い合わせます。設定した context budget に収めるため必要に応じて古いターンを削除します。エラー時に応答本文や token をログに出しません。サーバー側 prompt logging は無効にしてください。現在推奨するモデルと起動コマンドは前掲の「ローカル LLM」を参照してください。
+
+過去の Phase 1 実装値として、会話生成は temperature `0.7`、top-p `0.9`、repeat-penalty `1.05`、最大256 tokenを使用します。context 上限は8192 tokenで、出力枠と32 tokenの余裕を確保し、超える場合は古いユーザー／応答ペアから削除します。現在もコードの既定値として使われているため、変更時は docs とテストを更新してください。
+
+### ローカルメモリ
+
+メモリ機能は既定で有効です。`personality.txt`、`state.json`、`summaries.jsonl`、`humidity.json` はリポジトリ外の `%LOCALAPPDATA%\karena-desktop\memory` に保存されます。欠けたファイルはアプリ既定値で初期化します。ローカル設定・実行時データをリポジトリに追加しないでください。
+
+入室画面で「記憶をリセットして始める」を選んで確認すると、`state.json` と存在する `summaries.jsonl` を `backups/<timestamp-id>/` にバックアップしてから、関係性 state・要約・プロセス内会話履歴をリセットします。`personality.txt` と `humidity.json` は保持します。確認をキャンセルすると入室しません。`INTEGRATION_MEMORY_DIR` で保存先を変更できます。
+
+通常終了時には LLM が会話要約を追記する場合があり、次回起動時に直近の要約を読み込みます。`INTEGRATION_MEMORY_SUMMARY_COUNT` は0～20件（既定3件）を選択します。短期履歴圧縮は既定で3000 tokenを閾値とし、直近6往復を残します。`INTEGRATION_HISTORY_COMPRESSION_TOKENS`、`INTEGRATION_HISTORY_RECENT_TURNS`、`INTEGRATION_HISTORY_COMPRESSION=0` で調整できます。メモリファイルには個人の会話情報が含まれる場合があります。
+
+memory 有効時は `humidity.json` の現在レベルが style-caption を指定し、`INTEGRATION_STYLE_CAPTION` より優先されます。`INTEGRATION_MEMORY=0` または `false` で memory を無効にした場合、同環境変数は style の fallback です。`INTEGRATION_VOICE_CAPTION` と `INTEGRATION_VOICE_SEED` は統合コンソールの音声設定を上書きします。`INTEGRATION_WHISPER_PROMPT` は組み込み wake-word prompt に追加語彙を連結します。個人設定はローカルファイルか環境変数に置き、共有ドキュメントに含めないでください。
+
+「見て」「見てください」などの明示的な依頼時のみ EyeSpike から一枚取得して LLM に送ります。カメラ ON、`EYE_SPIKE_TOKEN`、画像入力に対応したモデルと対応する multimodal projector（llama-server の `--mmproj`）が必要です。対応物の出どころ・ライセンス・ハッシュと追加 VRAM を使用前に確認してください。OFF、未設定、非対応や画像を含めたコンテキスト超過時は応答に失敗し、画像をファイルや履歴に保存しません。自然言語の完全な意図判定ではなく、上記の言い回しを認識する簡易判定です。
+
+### 音声設定とストリーミング（過去の Phase 1 記録）
+
+統合コンソールは既定で固定 voice mode です。`--voice-mode random` または `INTEGRATION_VOICE_MODE=random` は発話ごとに異なる seed を選びます。現在の固定 seed のソース既定値は `42` です。必要に応じて `INTEGRATION_VOICE_CAPTION`、符号なし64-bit整数の `INTEGRATION_VOICE_SEED`、`INTEGRATION_STYLE_CAPTION` をローカル設定してください。memory 有効時は `humidity.json` の現在レベルが `INTEGRATION_STYLE_CAPTION` を上書きし、memory 無効時は同変数が fallback です。発話ごとの設定は最初の文を送る時に決定されます。
+
+`IRODORI_TTS_API_MODE=official` は公式 OpenAI-compatible `POST /v1/audio/speech` route を選びます。現在の推奨 endpoint/model/voice は前掲の設定を参照してください。変数未指定時は Rust/native route `http://127.0.0.1:9880/` に fallback します。公式リクエストには `model`、`input`、`voice`、`response_format`、`irodori.style_caption` / `irodori.seed` を含みます。認証 token は `IRODORI_TTS_TOKEN` から取得します。
+
+クライアントは `Authorization: Bearer` header を使い、解決済み voice/style 設定と seed をログに出します（token は出しません）。caption の値はログに出るため、個人情報や秘密を含めないでください。
+
+脳の生成 streaming と MouthSpike の文単位再生は既定で有効です。統合側は1つの `POST /speak` の初期 JSON object に最初の確定文を入れ、以後は NDJSON 1行ごとに JSON string を送ります。request body 終了で発話完了です。MouthSpike は受信済みの文を再生しながら次の文を合成します。`INTEGRATION_BRAIN_STREAMING=0` で生成 streaming を、`MOUTH_SPIKE_SENTENCE_STREAMING=0` で文単位再生を無効化できます。`MOUTH_SPIKE_TAG_CARRYOVER=0` は最初の文からの tag 引き継ぎを止めます。wire format と失敗時の挙動は API ガイドを参照してください。
+
+MouthSpike は1つ先の文を先行合成し、再生開始前から最初のチャンクの再生時間と guard tail を使って発話ガードを開始します。チャンク間はガード期限を延長します。標準の文分割は句読点・改行で区切り、短い文を結合して約20文字以上にします。文頭の発話 tag は後続チャンクへ引き継ぎ可能ですが、息・ため息等の区切り tag は重複させません。途中の合成に失敗した場合、現在の再生終了後に残りを打ち切り、口 API はエラーを返します。ログにはチャンクの文字数・合成時間・最初の再生開始までの時間を出します。
+
+#### 過去の native 参照音声・固定/random 比較手順
+
+この過去の検証手順は Rust/native 経路向けです。公式 route は voice をサーバー側で選ぶため、ローカル reference WAV を使いません。テスト用の文章・caption・seed はローカル環境変数から渡し、公開ドキュメントに個人設定を書かないでください。
+
+1. トークン認証付きの native Irodori API を `127.0.0.1` だけに bind して起動します。秘密管理から `IRODORI_TTS_TOKEN`、`IRODORI_TTS_VOICE_CAPTION`、`IRODORI_TTS_STYLE_CAPTION`、`IRODORI_TTS_SEED` をプロセス環境へ設定します。テスト文章は個人情報を含まないものにします。
+2. `POST http://127.0.0.1:9880/v1/irodori/synthesize` に WAV 出力を要求し、生成結果を `%LOCALAPPDATA%\karena-desktop\reference.wav` へ保存します。ファイルはリポジトリ外に置きます。MouthSpike と Irodori の両方から読める絶対パスが必要です。`IRODORI_TTS_REFERENCE_AUDIO` で別のローカルパスを指定できます。
+3. Rust/native 固定 mode で実行すると MouthSpike は `reference_audio` を native request に送り、サーバーが参照音声を使います。この場合 `voice_caption` は送らず、style-caption は有効です。参照ファイルが見つからない場合は合成を失敗させます。`IRODORI_TTS_REFERENCE_AUDIO=none` で参照を無効化できます。
+4. 同じ入力で固定 mode と `INTEGRATION_VOICE_MODE=random` を比較します。固定時は参照音声が有効、random 時は参照音声なしで新しい seed が使われることを `synthesis voice` ログで確認し、出力を試聴します。必要なら同じ native request を同じ server/GPU で2回送り、WAV の SHA-256 を比べます。一致しない場合も seed/caption の無視を意味しません。GPU や driver による非決定性を考慮し、同じ条件で再試行します。
+5. CLI と Mouth API の同じ固定設定で、`dotnet test MouthSpike.Tests -c Release` の `Speak_DefaultSettingsUseSameNativePayloadAsDirectClient` が送信先・payload の一致を確認することもできます。検証後は音声を必要に応じて削除し、リポジトリへ追加しないでください。
 
 ### 自己ループ対策の調整
 
@@ -150,7 +303,7 @@ dotnet test Bridge.Tests/Bridge.Tests.csproj -c Release
 
 ### Windows 11 実機検証
 
-1. EyeSpike、MouthSpike、Irodori-TTS、llama-server を起動し、MouthSpike の `127.0.0.1:9878`、EyeSpike の `127.0.0.1:9877`、llama-server の `127.0.0.1:8080` が外部に公開されていないことを `Get-NetTCPConnection -State Listen` で確認します。Irodori-TTS も `127.0.0.1` にだけ公開します。
+1. EyeSpike、MouthSpike、Irodori-TTS、llama-server を起動し、各サービスが `127.0.0.1` のみで待ち受けることを `Get-NetTCPConnection -State Listen` で確認します。
 2. EyeSpike の画面でカメラを ON にし、環境変数とモデルパスを設定して統合コンソールを起動します。マイク使用中表示と `Ctrl+Shift+F9` によるミュート／解除を確認します。
 3. 「カレナ、こんにちは」と話し、VAD 区切り、認識テキスト・時間、ウェイクワード判定、応答、合成・再生、発話終了から再生開始までのレイテンシが時系列で表示されることを確認します。再生中に話し、発話中ガードによる認識破棄ログも確認します。発話 ID は認識・応答・再生ログ間で対応します。
 4. 別コンソールで `dotnet run --project IntegrationConsole -c Release -- --capture-eye` を実行し、解像度と取得時間・往復時間が表示され、画像が保存・表示・ログ出力されないことを確認します。OFF 状態では EyeSpike が `409` を返すことを確認します。
@@ -161,7 +314,7 @@ dotnet test Bridge.Tests/Bridge.Tests.csproj -c Release
 
 ## 準備（Windows 11 x64）
 
-1. .NET 10 SDK と、RX 9070 XT に対応する Vulkan ドライバーを用意します。
+1. .NET 10 SDK と対象 GPU / Windows に対応する Vulkan ドライバーを用意します。
 2. [Silero VAD 公式の v5 ONNX モデル](https://github.com/snakers4/silero-vad/blob/master/src/silero_vad/data/silero_vad.onnx) をダウンロードします。旧モデルや `silero_vad_16k_op15.onnx` ではなく `silero_vad.onnx` を使います。
 3. [whisper.cpp の GGML モデル配布先](https://huggingface.co/ggerganov/whisper.cpp/tree/main)から `ggml-small.bin` と `ggml-large-v3-turbo-q5_0.bin` をダウンロードします。モデルのライセンスと配布元を確認してください。モデルは自動ダウンロードされません。
 4. 「カレナ」を含む約10秒の音声を用意し、16 kHz、モノラル、16-bit PCM WAV に変換します。例えば FFmpeg がインストール済みなら `ffmpeg -i input.wav -ar 16000 -ac 1 -c:a pcm_s16le test.wav` です。音声とモデルはリポジトリ外に置いてください。
@@ -180,13 +333,13 @@ dotnet run --project EarSpike C:\temp\test1.wav C:\temp\silero_vad.onnx C:\temp\
 
 標準出力を `>` でリダイレクトする方法は、シェルや後からログを開くエディタが文字コードを変換・誤判定する可能性があります。文字コードを固定したログが必要な場合は必ず `--log` を使ってください。コンソールにも同じ内容を表示します。
 
-`Loaded native runtime: Vulkan` は Vulkan **ライブラリのロード**を示すだけで、GPU 実行の証明ではありません。ログの `ggml_vulkan` のデバイス名が RX 9070 XT であることと、GPU backend の初期化エラーや `no GPU found`、ソフトウェア Vulkan/CPU デバイスの警告がないことを確認してください。CPU backend の初期化ログ自体は GPU 利用時にも現れます。Vulkan がロードできない場合はエラー終了しますが、ロード後に whisper.cpp が内部的に CPU にフォールバックする場合はログの確認が必要です。判定できない場合は GPU 実行とみなさないでください。
+`Loaded native runtime: Vulkan` は Vulkan **ライブラリのロード**を示すだけで、GPU 実行の証明ではありません。ログの `ggml_vulkan` の device 名が利用対象の GPU であること、GPU backend の初期化エラーや `no GPU found`、software Vulkan/CPU device の警告がないことを確認してください。CPU backend の初期化ログ自体は GPU 利用時にも現れます。Vulkan がロードできない場合はエラー終了しますが、ロード後に whisper.cpp が内部的に CPU にフォールバックする場合があるためログを確認してください。判定できない場合は GPU 実行とみなさないでください。
 
-`VRAM` は Windows の GPU Process Memory パフォーマンスカウンターから、このプロセスの全 GPU の dedicated usage を 250 ms 間隔でサンプリングした最大値です。瞬間的なピークを見逃す可能性があり、GPU 全体の使用量や共有メモリではありません。カウンターが利用できない場合は `unavailable` と出力します。その場合はタスクマネージャー等で別途確認し、条件と値を記録してください。RX 9070 XT での性能・認識精度・VRAM は実機で確認してください。
+`VRAM` は Windows の GPU Process Memory パフォーマンスカウンターから、このプロセスの全 GPU の dedicated usage を250 ms間隔でサンプリングした最大値です。瞬間的なピークを見逃す可能性があり、GPU 全体の使用量や共有メモリではありません。カウンターが利用できない場合は `unavailable` と出力します。その場合はタスクマネージャー等で別途確認し、条件と値を記録してください。性能・認識精度・VRAM は使用する実機で確認してください。
 
-## Phase 0: 口スパイク
+## 過去の Phase 0: 口スパイク
 
-`MouthSpike` は Irodori-TTS サーバーから WAV 応答を取得して NAudio で再生する CLI です。既定の Rust 経路は `/v1/irodori/synthesize`、`IRODORI_TTS_API_MODE=official` は公式 OpenAI 互換 `/v1/audio/speech` を使用します。テキストは FIFO キューで処理され、1つの発話が再生されるまで次の合成・再生を開始しません。発話中ガードの期限は音声の長さと猶予時間を加算し、開始・延長・終了をログに出します。合成クライアントと再生器はインターフェースで差し替えられるため、テストはサーバーや音声デバイスなしで実行できます。
+`MouthSpike` は Irodori-TTS サーバーから WAV 応答を取得して NAudio で再生する CLI です。未指定時の Rust 経路は `/v1/irodori/synthesize`、`IRODORI_TTS_API_MODE=official` は公式 OpenAI 互換 `/v1/audio/speech` を使用します。テキストは FIFO キューで処理され、1つの発話が再生されるまで次の合成・再生を開始しません。発話中ガードの期限は音声の長さと猶予時間を加算し、開始・延長・終了をログに出します。合成クライアントと再生器はインターフェースで差し替えられるため、テストはサーバーや音声デバイスなしで実行できます。
 
 既定では[Irodori-Rust `9370067`](https://github.com/HELPMEEADICE/Irodori-Rust/tree/9370067e990805fe9af3a9067979022bc5b71a3f) のネイティブ `POST /v1/irodori/synthesize` を使います。同サーバーの[`src/server.rs`](https://github.com/HELPMEEADICE/Irodori-Rust/blob/9370067e990805fe9af3a9067979022bc5b71a3f/src/server.rs) はネイティブルートの `text` をそのまま合成リクエストにし、[`src/engine.rs`](https://github.com/HELPMEEADICE/Irodori-Rust/blob/9370067e990805fe9af3a9067979022bc5b71a3f/src/engine.rs) は `seed` を初期ノイズとサンプリングへ、captionをVoice/Style条件へ渡します。公式 Irodori-TTS-Server を使う場合は `IRODORI_TTS_API_MODE=official` を指定します。ログには `apiMode`（`rust` / `official`）、実際の endpoint、voice、seedの `seedMode`（`fixed` / `random`）、captionの送信有無と値を表示します。
 
@@ -194,11 +347,13 @@ dotnet run --project EarSpike C:\temp\test1.wav C:\temp\silero_vad.onnx C:\temp\
 
 ```powershell
 $uri = "http://127.0.0.1:9880/v1/irodori/synthesize"
+$testText = Read-Host "個人情報を含まないテスト文章"
+$seed = [UInt64]$env:IRODORI_TTS_SEED
 $body = @{
-    text = "こんにちは、カレナ。"
-    seed = [UInt64]371262051296519782
-    voice_caption = "アニメっぽい元気で明るい女の子の声。少し高めだが高すぎない。"
-    style_caption = "明るく元気に、親しみを込めて話す。好きな人と話すときは少し甘く、照れたような柔らかさが混じる。"
+    text = $testText
+    seed = $seed
+    voice_caption = $env:IRODORI_TTS_VOICE_CAPTION
+    style_caption = $env:IRODORI_TTS_STYLE_CAPTION
     response_format = "wav"
 } | ConvertTo-Json -Compress
 $headers = @{ Authorization = ("Bearer " + $env:IRODORI_TTS_TOKEN) }
@@ -226,24 +381,20 @@ dotnet test MouthSpike.Tests -c Release
 3. PowerShell でトークンとサーバー設定を環境変数に渡し、異なる短文を連続して再生します。トークンをソースやコマンド履歴に残さないよう、必要なら安全なシークレット管理から環境変数へ設定してください。
 
 ```powershell
-$env:IRODORI_TTS_TOKEN = "<locally configured token>"
-$env:IRODORI_TTS_MODEL = "<model name accepted by the server>" # Only for official mode; defaults to irodori-tts
-$env:IRODORI_TTS_URL = "http://127.0.0.1:9880/"
-$env:IRODORI_TTS_VOICE = "default"
-dotnet run --project MouthSpike -c Release -- "こんにちは、カレナ。" "続けてもう一度話します。"
+dotnet run --project MouthSpike -c Release -- "テスト用の短い文章。" "もう一つのテスト文章。"
 ```
 
-4. 声色と雰囲気を指定し、同じ seed で複数回合成して声の再現性を比較します。
+4. ローカル環境変数で voice/style/seed を指定し、同じ seed で複数回合成して再現性を比較します。
 
 ```powershell
-dotnet run --project MouthSpike -c Release -- --voice-caption "元気な女の子の声。高すぎず、少し高め。" --style-caption "明るく元気に、親しみを込めて話す。" --seed 42 "こんにちは、カレナ。" "続けてもう一度話します。"
+dotnet run --project MouthSpike -c Release -- --voice-caption $env:IRODORI_TTS_VOICE_CAPTION --style-caption $env:IRODORI_TTS_STYLE_CAPTION --seed $env:IRODORI_TTS_SEED "テスト用の短い文章。" "もう一つのテスト文章。"
 ```
 
 `--voice-caption`、`--style-caption`、`--seed` はそれぞれ環境変数 `IRODORI_TTS_VOICE_CAPTION`、`IRODORI_TTS_STYLE_CAPTION`、`IRODORI_TTS_SEED` でも指定でき、CLI が優先されます。固定モードで参照音声を使う場合、voice caption は送信されません。seed は 0～18446744073709551615 の整数、または発話ごとに生成する `random` です。未指定の場合は決定済みの固定seedを使います。ランダム探索を行う場合は `--seed random` を付けてください。API の優先順位は上記「会話モードと声の調整」を参照してください。同じ seed でも文章やモデル、サーバー環境によって音声が完全に一致するとは限りません。発話テキストが `--` で始まる場合は、オプションの後に `--` を置いてください。
 
 5. 2文とも順番どおり再生されること、ログに `speech guard entered`、`speech guard extended`、`speech guard exited` が出ることを確認します。音声終了後の猶予中は `IsSpeaking` が true となり、期限後は false になります。サーバー接続失敗時はアドレス、API パス、トークン、モデル名を確認してください。
 
-## Phase 0: 目スパイク
+## 過去の Phase 0: 目スパイク
 
 `EyeSpike` は Windows 11 x64 用の WPF アプリです。**初期状態は OFF**。ON は取得許可だけであり、認証済みの `POST http://127.0.0.1:9877/capture` ごとに Windows の既定カメラを初期化し、JPEG を1枚取得してすぐ解放します。プレビュー・定期取得・外部送信・画像ログ・画像ファイル保存は行いません。画像は応答のためのメモリ上だけに存在し、履歴は保持しません（解放後のメモリの即時消去を保証するものではありません）。API の応答にも `Cache-Control: no-store` を付けます。クライアント側でも画像を保存・キャッシュしないでください。
 

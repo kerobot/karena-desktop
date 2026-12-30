@@ -101,11 +101,11 @@ public sealed class ChatConversationServiceTests
             Assert.Equal(new[] { "ear", "narration", "mouth" }, events.Select(item => item.Direction));
             Assert.Equal("こんにちは", events[0].Text);
             Assert.Equal("窓から夕日が差し込む。", events[1].Text);
-            Assert.Equal("おかえり、けろ！", events[2].Text);
+            Assert.Equal("おかえり、あなた！", events[2].Text);
             Assert.Equal("こんにちは", generator.Incoming!.Text);
 
             var spoken = Assert.Single(handler.SpeechRequests);
-            Assert.Equal("おかえり、けろ！", spoken.Text);
+            Assert.Equal("おかえり、あなた！", spoken.Text);
             Assert.Equal(VoiceSettings.DefaultSeed, spoken.Seed);
             Assert.Equal(VoiceSettings.DefaultVoiceCaption, spoken.VoiceCaption);
             Assert.Equal(memory.StyleCaption, spoken.StyleCaption);
@@ -140,12 +140,12 @@ public sealed class ChatConversationServiceTests
         {
             Incoming = incoming;
             await onNarration("窓から夕日が差し込む。", cancellationToken);
-            await onSentence("おかえり、けろ！", cancellationToken);
+            await onSentence("おかえり、あなた！", cancellationToken);
             return new StreamingGenerationResult(new Utterance
             {
                 Id = incoming.Id,
                 Direction = "mouth",
-                Text = "おかえり、けろ！"
+                Text = "おかえり、あなた！"
             }, 1, 2, 3);
         }
     }

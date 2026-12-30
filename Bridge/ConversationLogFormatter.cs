@@ -14,7 +14,7 @@ public static partial class ConversationLogFormatter
         ArgumentNullException.ThrowIfNull(utterance);
         var label = utterance.Direction switch
         {
-            "ear" => "けろ",
+            "ear" => "あなた",
             "narration" => "地の文",
             "mouth" => "カレナ",
             _ => null
