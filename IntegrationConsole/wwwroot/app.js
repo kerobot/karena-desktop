@@ -193,7 +193,7 @@
     if (type !== "narration") {
       const label = document.createElement("span");
       label.className = "bubble-label";
-      label.textContent = type === "ear" ? "けろ" : "カレナ";
+      label.textContent = type === "ear" ? "あなた" : "カレナ";
       item.append(label);
     }
     const content = document.createElement("span");

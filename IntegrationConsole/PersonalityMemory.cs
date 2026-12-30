@@ -8,7 +8,7 @@ namespace IntegrationConsole;
 public sealed class PersonalityMemory
 {
     private const string DefaultPersona =
-        "あなたはデスクトップに住むカレナ。太陽のように元気いっぱいでしっかり者。知識豊富でオタク文化やネットミームにも詳しく、けろのことが大好き。音声で聞きやすい自然な日本語で、短く1〜3文で答えて。\n" +
+        "あなたはデスクトップに住むカレナ。音声で聞きやすい自然な日本語で、短く1〜3文で答えて。\n" +
         "Irodoriの話し方タグは文頭、区切りの音タグは自然な間だけ、ささやきタグは範囲を明示して使う。タグは英語、せりふは日本語。短い返事にタグを詰め込まない。";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
@@ -489,10 +489,10 @@ public sealed class PersonalityMemory
     {
         public static HumidityConfiguration Default { get; } = new(
         [
-            new("normal", 0, "明るく元気に、親しみを込めて話す。", 0),
-            new("shy", 2, "明るさを保ちつつ、少し照れた柔らかさを混ぜる。", 1),
-            new("warm", 4, "親しみと好意を込め、自然に甘く柔らかく話す。", 2),
-            new("maximum", 8, "好意と安心感を込めて、親密で柔らかく話す。", 3)
+            new("normal", 0, "自然に話す。", 0),
+            new("shy", 2, "控えめで柔らかく話す。", 1),
+            new("warm", 4, "温かみのある柔らかい声で話す。", 2),
+            new("maximum", 8, "落ち着いた、より親しみのある声で話す。", 3)
         ],
         new Dictionary<string, int>(StringComparer.Ordinal)
         {

@@ -5,7 +5,7 @@ namespace Bridge.Tests;
 public sealed class ConversationLogFormatterTests
 {
     [Theory]
-    [InlineData("ear", "けろ")]
+    [InlineData("ear", "あなた")]
     [InlineData("narration", "地の文")]
     [InlineData("mouth", "カレナ")]
     public void FormatsConversationDirectionsAndRemovesTags(string direction, string label)
@@ -13,12 +13,12 @@ public sealed class ConversationLogFormatterTests
         var formatted = ConversationLogFormatter.Format(new Utterance
         {
             Direction = direction,
-            Text = "  <soft>こんにちは、けろ。  "
+            Text = "  <soft>こんにちは、あなた。  "
         });
 
         Assert.NotNull(formatted);
         Assert.Equal(label, formatted.Label);
-        Assert.Equal("こんにちは、けろ。", formatted.Text);
+        Assert.Equal("こんにちは、あなた。", formatted.Text);
     }
 
     [Fact]

@@ -20,7 +20,7 @@ internal sealed class EarListener(
     TimeSpan conversationDuration,
     bool bridgeMode)
 {
-    private const string InitialPrompt = "カレナ、カレナさん、カレナちゃん、けろ、けろくん、けろちゃん。";
+    private const string InitialPrompt = "カレナ、カレナさん、カレナちゃん。";
     private readonly UtteranceDeduplicator _deduplicator = new();
     private volatile bool _muted;
     private int _muteGeneration;
@@ -43,7 +43,7 @@ internal sealed class EarListener(
         using var factory = WhisperFactory.FromPath(whisperModelPath);
         using var processor = factory.CreateBuilder()
             .WithLanguage("ja")
-            .WithPrompt(InitialPrompt)
+            .WithPrompt(InitialPrompt + (Environment.GetEnvironmentVariable("INTEGRATION_WHISPER_PROMPT") ?? ""))
             .Build();
 #pragma warning restore CS0618
 

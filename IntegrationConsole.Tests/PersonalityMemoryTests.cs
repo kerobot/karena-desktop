@@ -90,7 +90,7 @@ public sealed class PersonalityMemoryTests
             Assert.Contains("紅茶", memory.SystemPrompt);
             Assert.Contains("一緒に紅茶を飲む約束", memory.SystemPrompt);
             Assert.Equal("warm", memory.CurrentHumidityLevel);
-            Assert.Contains("自然に甘く", memory.StyleCaption);
+            Assert.Equal(PersonalityMemory.HumidityConfiguration.Default.Levels[2].StyleCaption, memory.StyleCaption);
         }
         finally
         {
@@ -115,8 +115,17 @@ public sealed class PersonalityMemoryTests
             memory.BeginHumidityTurn("今日はいい天気だね！");
             Assert.Equal(expected, memory.CurrentHumidityLevel);
             Assert.Equal(index, memory.CurrentHumidityIndex);
+            Assert.Equal(PersonalityMemory.HumidityConfiguration.Default.Levels[index].StyleCaption, memory.StyleCaption);
+            Assert.Equal(index, memory.CurrentHumidityStrength);
         }
         finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [Fact]
+    public void DefaultHumidityLevelsHaveDistinctCaptions()
+    {
+        var captions = PersonalityMemory.HumidityConfiguration.Default.Levels.Select(level => level.StyleCaption).ToArray();
+        Assert.Equal(captions.Length, captions.Distinct(StringComparer.Ordinal).Count());
     }
 
     [Fact]
@@ -132,12 +141,14 @@ public sealed class PersonalityMemoryTests
             memory.BeginHumidityTurn("抱きしめて");
             Assert.Equal("warm", memory.CurrentHumidityLevel);
             Assert.Equal(2, memory.CurrentHumidityIndex);
+            var warmStyle = memory.StyleCaption;
             Assert.Equal("<breathy>うん", memory.FilterResponse("<breathy>うん<unknown>", out _));
             memory.BeginHumidityTurn("そのまま", "抱きしめて", "<breathy>うん");
             Assert.Equal("warm", memory.CurrentHumidityLevel);
             memory.BeginHumidityTurn("今日は楽しかった！");
             Assert.Equal("normal", memory.CurrentHumidityLevel);
             Assert.Equal(0, memory.CurrentHumidityIndex);
+            Assert.NotEqual(warmStyle, memory.StyleCaption);
             var filter = memory.CreateTagFilter();
             Assert.Equal("", filter.Append("<sh"));
             Assert.Equal("<shy>うん", filter.Append("y>うん"));
@@ -244,7 +255,7 @@ public sealed class PersonalityMemoryTests
             filtered = maximum.FilterResponse("<flustered>照れ</flustered>", out usedTags);
 
             Assert.Equal("maximum", maximum.CurrentHumidityLevel);
-            Assert.Contains("親密で柔らかく", maximum.StyleCaption);
+            Assert.Equal(PersonalityMemory.HumidityConfiguration.Default.Levels[3].StyleCaption, maximum.StyleCaption);
             Assert.Equal("<flustered>照れ", filtered);
             Assert.Equal(new[] { "<flustered>" }, usedTags);
         }
