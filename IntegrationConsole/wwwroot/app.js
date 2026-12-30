@@ -176,7 +176,9 @@
       item.append(label);
     }
     const content = document.createElement("span");
-    content.textContent = utterance.text;
+    content.textContent = type === "mouth"
+      ? utterance.text.replace(/<\/?[A-Za-z][A-Za-z0-9_/-]*>/g, "")
+      : utterance.text;
     item.append(content);
     messages.append(item);
     while (messages.children.length > 300) messages.firstElementChild.remove();
