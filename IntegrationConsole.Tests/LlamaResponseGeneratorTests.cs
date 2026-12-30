@@ -9,6 +9,22 @@ namespace IntegrationConsole.Tests;
 public sealed class LlamaResponseGeneratorTests
 {
     [Fact]
+    public async Task ResetClearsShortTermHistoryBeforeNextTurn()
+    {
+        var handler = new FakeServer();
+        using var generator = new LlamaResponseGenerator("llm-test", client: new HttpClient(handler));
+        await generator.GenerateAsync(Incoming("以前の会話"), CancellationToken.None);
+        await generator.ResetMemoryAsync(CancellationToken.None);
+        await generator.GenerateAsync(Incoming("新しい会話"), CancellationToken.None);
+
+        using var chat = JsonDocument.Parse(handler.Requests.Last(r => r.Path == "/v1/chat/completions").Body);
+        var messages = chat.RootElement.GetProperty("messages");
+        Assert.Equal(2, messages.GetArrayLength());
+        Assert.Equal("新しい会話", messages[1].GetProperty("content").GetString());
+        Assert.DoesNotContain("以前の会話", chat.RootElement.ToString());
+    }
+
+    [Fact]
     public async Task SendsAuthenticatedRequestsWithPersonaAndSuccessfulHistory()
     {
         var handler = new FakeServer();

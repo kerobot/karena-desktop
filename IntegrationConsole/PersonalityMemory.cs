@@ -212,6 +212,46 @@ public sealed class PersonalityMemory
         }
     }
 
+    public async Task ResetAsync(CancellationToken cancellationToken)
+    {
+        if (IsEnabled)
+        {
+            var backup = Path.Combine(_directory, "backups",
+                DateTimeOffset.Now.ToString("yyyyMMdd-HHmmss-fffffff") + "-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(backup);
+            var statePath = Path.Combine(_directory, "state.json");
+            var summariesPath = Path.Combine(_directory, "summaries.jsonl");
+            foreach (var path in new[] { statePath, summariesPath })
+                if (File.Exists(path))
+                    File.Copy(path, Path.Combine(backup, Path.GetFileName(path)));
+
+            try
+            {
+                await WriteJsonAsync(statePath, RelationshipState.Default, cancellationToken);
+                File.Delete(summariesPath);
+            }
+            catch
+            {
+                foreach (var path in new[] { statePath, summariesPath })
+                {
+                    var saved = Path.Combine(backup, Path.GetFileName(path));
+                    if (File.Exists(saved))
+                        File.Copy(saved, path, overwrite: true);
+                    else
+                        File.Delete(path);
+                }
+                throw;
+            }
+            _log($"Memory reset; backup: {backup}");
+        }
+
+        _state = RelationshipState.Default;
+        _summaries.Clear();
+        _sceneStrength = 0;
+        _contextStrength = 0;
+        _estimatingScene = false;
+    }
+
     private string BuildSystemPrompt()
     {
         var builder = new StringBuilder(_persona);

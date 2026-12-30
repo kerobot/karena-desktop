@@ -2,6 +2,8 @@
   const apiTokenDialog = document.querySelector("#auth-dialog");
   const authForm = document.querySelector("#auth-form");
   const tokenInput = document.querySelector("#token");
+  const resetMemory = document.querySelector("#reset-memory");
+  const authButton = authForm.querySelector("button");
   const authError = document.querySelector("#auth-error");
   const room = document.querySelector("#room");
   const character = document.querySelector("#character");
@@ -23,12 +25,19 @@
 
   authForm.addEventListener("submit", async event => {
     event.preventDefault();
+    if (authButton.disabled) return;
     const enteredToken = tokenInput.value.trim();
     if (!enteredToken) return;
+    if (resetMemory.checked && !window.confirm("記憶を退避してリセットします。キャンセルすると入室しません。よろしいですか？")) return;
+    authButton.disabled = true;
     token = enteredToken;
     authError.textContent = "";
     try {
       await request("/status");
+      if (resetMemory.checked) {
+        await request("/memory/reset", { method: "POST" });
+        messages.replaceChildren();
+      }
       apiTokenDialog.close();
       tokenInput.value = "";
       loadImage("room.png", room);
@@ -39,8 +48,10 @@
       setInterval(refreshStatus, 2000);
     } catch {
       token = "";
-      authError.textContent = "接続できません。トークンと IntegrationConsole の起動を確認してください。";
+      authError.textContent = "入室またはリセットに失敗しました。トークンと IntegrationConsole の状態を確認してください。";
       tokenInput.focus();
+    } finally {
+      authButton.disabled = false;
     }
   });
 

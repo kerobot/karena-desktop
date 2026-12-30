@@ -6,6 +6,66 @@ namespace IntegrationConsole.Tests;
 public sealed class PersonalityMemoryTests
 {
     [Fact]
+    public async Task ResetBacksUpMemoryAndPreservesPersonalityAndHumidity()
+    {
+        var directory = CreateDirectory();
+        try
+        {
+            var memory = PersonalityMemory.Load(directory);
+            var personaPath = Path.Combine(directory, "personality.txt");
+            var humidityPath = Path.Combine(directory, "humidity.json");
+            File.WriteAllText(personaPath, "編集した人格");
+            var humidity = File.ReadAllText(humidityPath);
+            var state = """{"intimacy":8,"experienceStage":"bonded","notes":"約束"}""";
+            var summaries = JsonSerializer.Serialize(new PersonalityMemory.MemorySummary(DateTimeOffset.Now, "大切な記憶"));
+            File.WriteAllText(Path.Combine(directory, "state.json"), state);
+            File.WriteAllText(Path.Combine(directory, "summaries.jsonl"), summaries);
+            var logs = new List<string>();
+            memory = PersonalityMemory.Load(directory, log: logs.Add);
+            memory.BeginHumidityTurn("キスして");
+
+            await memory.ResetAsync(CancellationToken.None);
+
+            var backup = Assert.Single(Directory.GetDirectories(Path.Combine(directory, "backups")));
+            Assert.Equal(state, File.ReadAllText(Path.Combine(backup, "state.json")));
+            Assert.Equal(summaries, File.ReadAllText(Path.Combine(backup, "summaries.jsonl")));
+            Assert.Contains(logs, line => line.Contains(backup));
+            Assert.Equal("編集した人格", File.ReadAllText(personaPath));
+            Assert.Equal(humidity, File.ReadAllText(humidityPath));
+            Assert.Equal(0, memory.State.Intimacy);
+            Assert.Equal("new", memory.State.ExperienceStage);
+            Assert.Equal(0, memory.CurrentSceneStrength);
+            Assert.Equal("normal", memory.CurrentHumidityLevel);
+            Assert.DoesNotContain("大切な記憶", memory.SystemPrompt);
+            Assert.False(File.Exists(Path.Combine(directory, "summaries.jsonl")));
+            var reloaded = PersonalityMemory.Load(directory);
+            Assert.Equal(0, reloaded.State.Intimacy);
+            Assert.Contains("編集した人格", reloaded.SystemPrompt);
+            Assert.DoesNotContain("大切な記憶", reloaded.SystemPrompt);
+            await memory.ResetAsync(CancellationToken.None);
+            Assert.Equal(2, Directory.GetDirectories(Path.Combine(directory, "backups")).Length);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [Fact]
+    public async Task ResetDoesNotChangeMemoryWhenBackupFails()
+    {
+        var directory = CreateDirectory();
+        try
+        {
+            var state = """{"intimacy":8,"experienceStage":"bonded"}""";
+            File.WriteAllText(Path.Combine(directory, "state.json"), state);
+            var memory = PersonalityMemory.Load(directory);
+            File.WriteAllText(Path.Combine(directory, "backups"), "blocked");
+            await Assert.ThrowsAnyAsync<IOException>(() => memory.ResetAsync(CancellationToken.None));
+            Assert.Equal(8, memory.State.Intimacy);
+            Assert.Equal(state, File.ReadAllText(Path.Combine(directory, "state.json")));
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [Fact]
     public void LoadsEditablePersonalityStateAndRecentSummaries()
     {
         var directory = CreateDirectory();

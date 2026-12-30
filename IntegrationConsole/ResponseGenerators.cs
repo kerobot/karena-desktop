@@ -28,6 +28,11 @@ public interface IConversationStreamingResponseGenerator : IStreamingResponseGen
         Func<string, CancellationToken, Task> onSentence, CancellationToken cancellationToken);
 }
 
+public interface IMemoryResettable
+{
+    Task ResetMemoryAsync(CancellationToken cancellationToken);
+}
+
 public sealed record StreamingGenerationResult(Utterance Response, double FirstTokenMilliseconds,
     double FirstSentenceMilliseconds, double GenerationMilliseconds);
 

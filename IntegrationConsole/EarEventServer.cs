@@ -16,7 +16,7 @@ public sealed class EarEventHub
     private readonly Channel<Utterance> _events = Channel.CreateBounded<Utterance>(
         new BoundedChannelOptions(128)
         {
-            SingleReader = true,
+            SingleReader = false,
             SingleWriter = false,
             FullMode = BoundedChannelFullMode.DropOldest
         });
@@ -25,6 +25,11 @@ public sealed class EarEventHub
     public ChannelReader<Utterance> Reader => _events.Reader;
 
     public bool Publish(Utterance utterance) => _events.Writer.TryWrite(utterance);
+
+    public void Clear()
+    {
+        while (_events.Reader.TryRead(out _)) { }
+    }
 
     public void Complete() => _events.Writer.TryComplete();
 
@@ -182,6 +187,34 @@ public sealed class EarEventApiService
         }
     }
 
+    public async Task HandleResetAsync(HttpContext context)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        if (!IsAuthorized(context, token))
+        {
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            return;
+        }
+        if (conversation is null)
+        {
+            context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+            return;
+        }
+        try
+        {
+            await conversation.ResetMemoryAsync(context.RequestAborted);
+            hub.Clear();
+            context.Response.StatusCode = StatusCodes.Status204NoContent;
+        }
+        catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+        {
+        }
+        catch (Exception)
+        {
+            context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+        }
+    }
+
     public async Task HandleImageAsync(HttpContext context, string fileName)
     {
         context.Response.Headers.CacheControl = "no-store";
@@ -261,6 +294,7 @@ public sealed class EarEventServer : IAsyncDisposable
         _app.UseStaticFiles();
         _app.MapGet("/events", (HttpContext context) => _service.HandleEventsAsync(context));
         _app.MapPost("/chat", (HttpContext context) => _service.HandleChatAsync(context));
+        _app.MapPost("/memory/reset", (HttpContext context) => _service.HandleResetAsync(context));
         _app.MapGet("/status", (HttpContext context) => _service.HandleStatusAsync(context));
         _app.MapGet("/images/{fileName}", (HttpContext context, string fileName) =>
             _service.HandleImageAsync(context, fileName));
