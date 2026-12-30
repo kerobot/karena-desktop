@@ -16,11 +16,13 @@
   const audioDot = document.querySelector("#audio-dot");
   const images = new Map();
   let token = "";
+  let authenticated = false;
   let expression = "happy";
   let speaking = false;
   let blinkTimer;
 
   apiTokenDialog.showModal();
+  apiTokenDialog.addEventListener("cancel", event => event.preventDefault());
   tokenInput.focus();
 
   authForm.addEventListener("submit", async event => {
@@ -38,6 +40,7 @@
         await request("/memory/reset", { method: "POST" });
         messages.replaceChildren();
       }
+      authenticated = true;
       apiTokenDialog.close();
       tokenInput.value = "";
       loadImage("room.png", room);
@@ -48,6 +51,7 @@
       setInterval(refreshStatus, 2000);
     } catch {
       token = "";
+      authenticated = false;
       authError.textContent = "入室またはリセットに失敗しました。トークンと IntegrationConsole の状態を確認してください。";
       tokenInput.focus();
     } finally {
@@ -58,7 +62,7 @@
   chatForm.addEventListener("submit", async event => {
     event.preventDefault();
     const text = messageInput.value.trim();
-    if (!text || !token) return;
+    if (!text || !authenticated) return;
     sendButton.disabled = true;
     try {
       await request("/chat", {
