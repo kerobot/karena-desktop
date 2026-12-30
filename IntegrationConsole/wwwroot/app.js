@@ -65,6 +65,12 @@
     }
   });
 
+  messageInput.addEventListener("keydown", event => {
+    if (event.key !== "Enter" || !event.ctrlKey || event.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    chatForm.requestSubmit();
+  });
+
   messageInput.addEventListener("input", () => {
     messageInput.style.height = "auto";
     messageInput.style.height = `${Math.min(messageInput.scrollHeight, 110)}px`;
