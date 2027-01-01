@@ -110,7 +110,7 @@ public sealed class SpeechActivityGuard : IDisposable
                 _historySince = _intervals[0].End;
                 _intervals.RemoveAt(0);
             }
-            return new GuardSnapshot(_active, _expiresAt, _historySince, _intervals.ToArray());
+            return new GuardSnapshot(_active, _expiresAt, _historySince, _intervals.ToArray(), _playing);
         }
     }
 
@@ -198,4 +198,4 @@ public sealed class SpeechActivityGuard : IDisposable
 
 public sealed record GuardInterval(DateTimeOffset Start, DateTimeOffset End);
 public sealed record GuardSnapshot(bool IsSpeaking, DateTimeOffset ExpiresAt,
-    DateTimeOffset HistorySince, GuardInterval[] Intervals);
+    DateTimeOffset HistorySince, GuardInterval[] Intervals, bool IsPlaybackActive = false);

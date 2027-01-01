@@ -89,7 +89,7 @@ public sealed class ChatConversationService(
                 memory.CurrentSceneStrength)
             .ToString().ToLowerInvariant();
         return new ChatStatus(memory.State.Intimacy, humidity, memory.CurrentSceneStrength,
-            expression, guard.IsSpeaking, memory.CurrentHumidityIndex);
+            expression, guard.IsPlaybackActive, memory.CurrentHumidityIndex);
     }
 
     private void Publish(Utterance incoming, string direction, string text) =>
