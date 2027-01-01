@@ -213,6 +213,7 @@ public sealed class IntegrationTests
             var fileNames = new[]
             {
                 "face-happy.png", "face-blushing.png", "face-watery.png",
+                "mouth-small.png", "mouth-open.png",
                 "blink-normal.png", "blink-happy.png", "blink-blushing.png", "blink-watery.png"
             };
             foreach (var fileName in fileNames)

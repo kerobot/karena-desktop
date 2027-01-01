@@ -11,6 +11,7 @@ public sealed class SpeechActivityGuard : IDisposable
     private DateTimeOffset _historySince;
     private bool _active;
     private bool _playing;
+    private float _playbackLevel;
     private TimeSpan _playbackTail;
     private bool _disposed;
 
@@ -83,7 +84,16 @@ public sealed class SpeechActivityGuard : IDisposable
             if (_playing) throw new InvalidOperationException("Playback is already active.");
             Extend(duration + tail);
             _playing = true;
+            _playbackLevel = 0;
             _playbackTail = tail;
+        }
+    }
+
+    public void SetPlaybackLevel(float level)
+    {
+        lock (_sync)
+        {
+            _playbackLevel = _playing && float.IsFinite(level) ? Math.Clamp(level, 0, 1) : 0;
         }
     }
 
@@ -93,6 +103,7 @@ public sealed class SpeechActivityGuard : IDisposable
         {
             if (!_playing) throw new InvalidOperationException("Playback is not active.");
             _playing = false;
+            _playbackLevel = 0;
             EnsurePlaybackExpiry(_timeProvider.GetUtcNow());
         }
     }
@@ -110,7 +121,8 @@ public sealed class SpeechActivityGuard : IDisposable
                 _historySince = _intervals[0].End;
                 _intervals.RemoveAt(0);
             }
-            return new GuardSnapshot(_active, _expiresAt, _historySince, _intervals.ToArray(), _playing);
+            return new GuardSnapshot(_active, _expiresAt, _historySince, _intervals.ToArray(), _playing,
+                _playing ? _playbackLevel : 0);
         }
     }
 
@@ -198,4 +210,4 @@ public sealed class SpeechActivityGuard : IDisposable
 
 public sealed record GuardInterval(DateTimeOffset Start, DateTimeOffset End);
 public sealed record GuardSnapshot(bool IsSpeaking, DateTimeOffset ExpiresAt,
-    DateTimeOffset HistorySince, GuardInterval[] Intervals, bool IsPlaybackActive = false);
+    DateTimeOffset HistorySince, GuardInterval[] Intervals, bool IsPlaybackActive = false, float PlaybackLevel = 0);

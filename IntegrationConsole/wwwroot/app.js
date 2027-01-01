@@ -9,6 +9,7 @@
   const character = document.querySelector("#character");
   const characterLayerContainer = document.querySelector("#character-layers");
   const faceLayers = [document.querySelector("#face-current"), document.querySelector("#face-next")];
+  const mouthLayer = document.querySelector("#mouth-layer");
   const blinkLayer = document.querySelector("#blink-layer");
   const placeholder = document.querySelector("#placeholder");
   const messages = document.querySelector("#messages");
@@ -30,6 +31,8 @@
     blushing: "blink-blushing.png",
     wateryeyes: "blink-watery.png"
   };
+  const mouthFiles = { small: "mouth-small.png", open: "mouth-open.png" };
+  const MOUTH_CLOSE_DELAY_MS = 100;
   let token = "";
   let authenticated = false;
   let expression = "normal";
@@ -43,6 +46,10 @@
   let speaking = false;
   let statusPending = false;
   let blinkTimer;
+  let mouthShape = "closed";
+  let mouthCloseTimer;
+  let mouthCloseTarget;
+  let mouthRenderVersion = 0;
 
   apiTokenDialog.showModal();
   apiTokenDialog.addEventListener("cancel", event => event.preventDefault());
@@ -73,7 +80,6 @@
       startBlinking();
       readEvents();
       refreshStatus();
-      setInterval(refreshStatus, 200);
     } catch {
       token = "";
       authenticated = false;
@@ -155,7 +161,8 @@
   async function loadCharacterImages() {
     await Promise.allSettled([
       "face-happy.png", "face-blushing.png", "face-watery.png",
-      "blink-normal.png", "blink-happy.png", "blink-blushing.png", "blink-watery.png"
+      "blink-normal.png", "blink-happy.png", "blink-blushing.png", "blink-watery.png",
+      "mouth-small.png", "mouth-open.png"
     ].map(async name => {
       try {
         const image = new Image();
@@ -243,17 +250,82 @@
       hearts.setAttribute("aria-label", `湿度 ${level}/4`);
       speaking = status.isSpeaking;
       characterLayerContainer.classList.toggle("speaking", speaking);
+      updateMouth(status.isSpeaking ? status.mouthShape : "closed");
       setExpression(status.expression);
       audioLabel.textContent = speaking ? "カレナが発話中" : "聞き取り中";
       audioDot.classList.toggle("active", speaking);
+      scheduleStatusRefresh(speaking ? 50 : 200);
     } catch {
       speaking = false;
       characterLayerContainer.classList.remove("speaking");
+      updateMouth("closed");
       audioLabel.textContent = "IntegrationConsole に接続待ち";
       audioDot.classList.remove("active");
+      scheduleStatusRefresh(200);
     } finally {
       statusPending = false;
     }
+  }
+
+  function scheduleStatusRefresh(delay) {
+    if (authenticated) setTimeout(refreshStatus, delay);
+  }
+
+  function updateMouth(target) {
+    if (target === mouthShape) {
+      if (mouthCloseTimer) {
+        clearTimeout(mouthCloseTimer);
+        mouthCloseTimer = null;
+        mouthCloseTarget = null;
+      }
+      return;
+    }
+    if (target === "closed" || (target === "small" && mouthShape === "open")) {
+      if (mouthCloseTimer && mouthCloseTarget !== target) {
+        clearTimeout(mouthCloseTimer);
+        mouthCloseTimer = null;
+      }
+      if (!mouthCloseTimer) {
+        mouthCloseTarget = target;
+        mouthCloseTimer = setTimeout(() => {
+          mouthCloseTimer = null;
+          mouthCloseTarget = null;
+          showMouth(target);
+        }, MOUTH_CLOSE_DELAY_MS);
+      }
+      return;
+    }
+    if (mouthCloseTimer) {
+      clearTimeout(mouthCloseTimer);
+      mouthCloseTimer = null;
+      mouthCloseTarget = null;
+    }
+    showMouth(target);
+  }
+
+  async function showMouth(shape) {
+    const version = ++mouthRenderVersion;
+    mouthShape = shape;
+    if (shape === "closed") {
+      mouthLayer.classList.remove("visible");
+      mouthLayer.hidden = true;
+      return;
+    }
+
+    let source;
+    try { source = await getImage(mouthFiles[shape]); }
+    catch {
+      if (version === mouthRenderVersion) {
+        mouthLayer.classList.remove("visible");
+        mouthLayer.hidden = true;
+      }
+      return;
+    }
+    if (version !== mouthRenderVersion) return;
+    mouthLayer.src = source;
+    mouthLayer.hidden = false;
+    try { await mouthLayer.decode(); } catch { }
+    if (version === mouthRenderVersion) mouthLayer.classList.add("visible");
   }
 
   async function readEvents() {
