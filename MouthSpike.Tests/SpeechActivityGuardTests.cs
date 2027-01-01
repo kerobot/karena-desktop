@@ -46,6 +46,33 @@ public sealed class SpeechActivityGuardTests
     }
 
     [Fact]
+    public void PlaybackLevelTracker_ReportsRecentPeakAndExpiresItAfterWindow()
+    {
+        var tracker = new PlaybackLevelTracker(TimeSpan.FromMilliseconds(100));
+        var now = DateTimeOffset.UtcNow;
+
+        tracker.AddSamples([0.1f, -0.7f, 0.2f], now);
+        tracker.AddSamples([0.3f], now.AddMilliseconds(70));
+
+        Assert.Equal(0.7f, tracker.GetLevel(now.AddMilliseconds(90)));
+        Assert.Equal(0.3f, tracker.GetLevel(now.AddMilliseconds(150)));
+        Assert.Equal(0, tracker.GetLevel(now.AddMilliseconds(171)));
+    }
+
+    [Fact]
+    public void PlaybackGuard_ReportsBoundedLevelOnlyWhilePlaybackIsActive()
+    {
+        using var guard = new SpeechActivityGuard(_ => { });
+        guard.BeginPlayback(TimeSpan.FromSeconds(1), TimeSpan.Zero);
+        guard.SetPlaybackLevel(1.5f);
+
+        Assert.Equal(1, guard.Snapshot().PlaybackLevel);
+        guard.EndPlayback();
+
+        Assert.Equal(0, guard.Snapshot().PlaybackLevel);
+    }
+
+    [Fact]
     public async Task Extend_AddsToExistingExpiry_AndLogsEntryAndExit()
     {
         var logs = new List<string>();

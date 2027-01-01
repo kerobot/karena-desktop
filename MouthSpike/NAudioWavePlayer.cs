@@ -14,6 +14,10 @@ public interface IAudioPlayer
         onStarted(DateTimeOffset.UtcNow);
         return PlayAsync(wavAudio, cancellationToken);
     }
+
+    Task PlayAsync(ReadOnlyMemory<byte> wavAudio, Action<DateTimeOffset> onStarted,
+        Action<float> onLevel, CancellationToken cancellationToken = default) =>
+        PlayAsync(wavAudio, onStarted, cancellationToken);
 }
 
 public sealed class NAudioWavePlayer : IAudioPlayer
@@ -30,6 +34,10 @@ public sealed class NAudioWavePlayer : IAudioPlayer
 
     public async Task PlayAsync(ReadOnlyMemory<byte> wavAudio, Action<DateTimeOffset> onStarted,
         CancellationToken cancellationToken = default)
+        => await PlayAsync(wavAudio, onStarted, _ => { }, cancellationToken).ConfigureAwait(false);
+
+    public async Task PlayAsync(ReadOnlyMemory<byte> wavAudio, Action<DateTimeOffset> onStarted,
+        Action<float> onLevel, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -38,7 +46,7 @@ public sealed class NAudioWavePlayer : IAudioPlayer
         using var output = new WaveOutEvent();
         var completion = new TaskCompletionSource<Exception?>(TaskCreationOptions.RunContinuationsAsynchronously);
         output.PlaybackStopped += (_, eventArgs) => completion.TrySetResult(eventArgs.Exception);
-        output.Init(reader);
+        output.Init(new PlaybackLevelSampleProvider(reader.ToSampleProvider(), onLevel));
         output.Play();
         onStarted(DateTimeOffset.UtcNow);
 
@@ -48,6 +56,28 @@ public sealed class NAudioWavePlayer : IAudioPlayer
         if (error is not null)
         {
             throw error;
+        }
+    }
+
+    private sealed class PlaybackLevelSampleProvider(ISampleProvider source, Action<float> onLevel) : ISampleProvider
+    {
+        private readonly PlaybackLevelTracker _tracker = new();
+
+        public WaveFormat WaveFormat => source.WaveFormat;
+
+        public int Read(float[] buffer, int offset, int count)
+        {
+            var samplesRead = source.Read(buffer, offset, count);
+            if (samplesRead == 0)
+            {
+                onLevel(0);
+                return 0;
+            }
+
+            var now = DateTimeOffset.UtcNow;
+            _tracker.AddSamples(buffer.AsSpan(offset, samplesRead), now);
+            onLevel(_tracker.GetLevel(now));
+            return samplesRead;
         }
     }
 }

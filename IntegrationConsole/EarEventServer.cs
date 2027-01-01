@@ -46,6 +46,7 @@ public sealed class EarEventApiService
     [
         "room.png", "karena.png",
         "face-happy.png", "face-blushing.png", "face-watery.png",
+        "mouth-small.png", "mouth-open.png",
         "blink-normal.png", "blink-happy.png", "blink-blushing.png", "blink-watery.png"
     ];
     private readonly EarEventHub hub;

@@ -131,7 +131,7 @@ public sealed class SpeechPlaybackQueue : IAsyncDisposable
                             Log(speech, "playback started");
                             if (i == 0)
                                 Log(speech, $"first playback started in {Stopwatch.GetElapsedTime(speech.AcceptedAt).TotalMilliseconds:F0} ms");
-                        });
+                        }, _guard.SetPlaybackLevel);
                         var next = PrefetchAsync(i + 1);
                         try
                         {

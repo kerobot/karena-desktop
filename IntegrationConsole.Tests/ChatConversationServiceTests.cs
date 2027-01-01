@@ -44,6 +44,8 @@ public sealed class ChatConversationServiceTests
             Assert.Equal("normal", status.HumidityLevel);
             Assert.Equal(0, status.SceneStrength);
             Assert.Equal("normal", status.Expression);
+            Assert.Equal(0, status.PlaybackLevel);
+            Assert.Equal("closed", status.MouthShape);
             Assert.False(hub.Reader.TryRead(out _));
         }
         finally { Directory.Delete(directory, recursive: true); }
@@ -129,14 +131,27 @@ public sealed class ChatConversationServiceTests
             Assert.False((await service.GetStatusAsync(CancellationToken.None)).IsSpeaking);
             Assert.True(handler.Status.IsSpeaking);
 
-            handler.Status = handler.Status with { IsPlaybackActive = true };
-            Assert.True((await service.GetStatusAsync(CancellationToken.None)).IsSpeaking);
+            handler.Status = handler.Status with { IsPlaybackActive = true, PlaybackLevel = 0.5f };
+            var active = await service.GetStatusAsync(CancellationToken.None);
+            Assert.True(active.IsSpeaking);
+            Assert.Equal(0.5f, active.PlaybackLevel);
+            Assert.Equal("open", active.MouthShape);
         }
         finally
         {
             Directory.Delete(directory, recursive: true);
         }
     }
+
+    [Theory]
+    [InlineData(0, "closed")]
+    [InlineData(0.079f, "closed")]
+    [InlineData(0.08f, "small")]
+    [InlineData(0.349f, "small")]
+    [InlineData(0.35f, "open")]
+    [InlineData(1, "open")]
+    public void MouthShapeSelector_UsesPlaybackLevelThresholds(float level, string expected) =>
+        Assert.Equal(expected, MouthShapeSelector.Select(level));
 
     [Fact]
     public async Task TextTurnPublishesSeparateNarrationAndStreamsOnlyDialogueWithFixedVoice()
