@@ -41,7 +41,12 @@
 
     <section id="character-stage" class="character-stage" aria-label="カレナ">
       <div class="character-breath">
-        <img id="character" class="character" alt="カレナ" hidden>
+        <div id="character-layers" class="character-layers">
+          <img id="character" class="character character-base" alt="カレナ" hidden>
+          <img id="face-current" class="character character-layer" alt="" aria-hidden="true" hidden>
+          <img id="face-next" class="character character-layer" alt="" aria-hidden="true" hidden>
+          <img id="blink-layer" class="character character-layer blink-layer" alt="" aria-hidden="true" hidden>
+        </div>
       </div>
       <div id="placeholder" class="placeholder" aria-hidden="true">
         <span class="placeholder-flower">✿</span>

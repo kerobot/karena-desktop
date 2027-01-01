@@ -43,7 +43,11 @@ public sealed class EarEventApiService
     private static readonly TimeSpan Freshness = TimeSpan.FromSeconds(60);
     private const int MaximumChatCharacters = 4000;
     private static readonly HashSet<string> ImageFileNames =
-        ["room.png", "karena.png", "happy.png", "blushing.png", "wateryeyes.png", "blink.png"];
+    [
+        "room.png", "karena.png",
+        "face-happy.png", "face-blushing.png", "face-watery.png",
+        "blink-normal.png", "blink-happy.png", "blink-blushing.png", "blink-watery.png"
+    ];
     private readonly EarEventHub hub;
     private readonly string token;
     private readonly ChatConversationService? conversation;

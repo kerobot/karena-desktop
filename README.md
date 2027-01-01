@@ -58,7 +58,7 @@ dotnet build IntegrationConsole -c Release
 | Whisper | `%LOCALAPPDATA%\karena-desktop\models\ear\ggml-large-v3-turbo-q5_0.bin` | [whisper.cpp GGML 配布先](https://huggingface.co/ggerganov/whisper.cpp/tree/main)から選んだ日本語向け GGML model。例の名前と同じファイルを使うか、後述の環境変数を実ファイルへ合わせる |
 | 参照音声（公式 TTS） | `<Irodori-TTS-Server clone>\voices\<voice-name>.wav` | 使用権のあるローカル WAV。拡張子を除くファイル名が TTS の voice 名。上流 server の仕様・制限に合う音声を使う |
 | 参照音声（native fallback のみ） | `%LOCALAPPDATA%\karena-desktop\reference.wav` | 公式 TTS 経路では不要。native 経路の固定 voice で使う場合だけ置く |
-| Web 画像（任意） | `%LOCALAPPDATA%\karena-desktop\images\` | `room.png`、`karena.png`、`happy.png`、`blushing.png`、`wateryeyes.png`、任意の `blink.png`。人物画像を置かなくても placeholder で起動可能 |
+| Web 画像（任意） | `%LOCALAPPDATA%\karena-desktop\images\` | `room.png`、`karena.png`、任意の `face-happy.png` / `face-blushing.png` / `face-watery.png` と `blink-normal.png` / `blink-happy.png` / `blink-blushing.png` / `blink-watery.png`。人物画像を置かなくても placeholder で起動可能 |
 
 ### 3. 公式 Irodori TTS サーバーを取得・設定
 
@@ -222,13 +222,13 @@ IQ3_M GGUF は配布元、license、hash を確認してローカルに取得し
 
 `ChatApp` は UI 比較のため残している独立した Windows WPF 会話クライアントです。ブラウザーと同じ認証 API に接続し、現在のブラウザー優先 UI を置き換えるものではありません。`IntegrationConsole` を起動し、WPF プロセス環境に `EAR_SPIKE_API_TOKEN` を設定して `dotnet run --project ChatApp -c Release` を実行します。イベントストリームは購読者1つのため、ブラウザーとどちらか一方を使います。
 
-部屋背景・キャラクター画像・表情差分は `%LOCALAPPDATA%\karena-desktop\images` に置くと読み込まれます。ファイル名は `room.png`、`karena.png`、`happy.png`、`blushing.png`、`wateryeyes.png`、任意の `blink.png` です。背景やキャラクター画像が無い場合はプレースホルダーを使い、表情差分が無い場合は `karena.png` にフォールバックします。画像ファイルはリポジトリに追加しないでください。
+`ChatApp` は独立した WPF 比較クライアントです。以下のレイヤー画像と表示方式はブラウザー UI 専用で、WPF クライアントは共有しません。
 
 ブラウザーは既定で `EAR_SPIKE_API_TOKEN` と `http://127.0.0.1:9879/` を使います。`KARENA_CHAT_API_URL` で別の loopback HTTP URL を指定できます。UI は会話状態を表示し、地の文・ユーザー入力・キャラクターの発話を区別します。
 
 ブラウザー UI が主な会話クライアントで、同じ認証 API を使います。`IntegrationConsole` 起動後に `http://127.0.0.1:9879/` を開き、入室画面で `EAR_SPIKE_API_TOKEN` を入力します。token はタブのメモリ内だけに保持します。マイク取得と音声出力は `IntegrationConsole` と `MouthSpike` が担当します。
 
-部屋・キャラクター画像は `%LOCALAPPDATA%\karena-desktop\images` に配置できます（`room.png`、`karena.png`、`happy.png`、`blushing.png`、`wateryeyes.png`、任意の `blink.png`）。画像は認証付き許可リスト経由でのみ配信し、ファイルがない場合は placeholder を使います。静的ファイルと API は loopback 限定で、外部 origin は受け付けません。
+部屋・キャラクター画像は `%LOCALAPPDATA%\karena-desktop\images` に配置できます（`room.png`、`karena.png`、任意の `face-happy.png` / `face-blushing.png` / `face-watery.png` と `blink-normal.png` / `blink-happy.png` / `blink-blushing.png` / `blink-watery.png`）。顔・瞬き画像は `karena.png` と同じキャンバス寸法にし、顔レイヤーがない場合は基準画像のみ、対応する瞬きレイヤーがない場合は瞬きなしで表示します。基準画像がない場合は placeholder を使います。画像は認証付き許可リスト経由でのみ配信し、静的ファイルと API は loopback 限定で、外部 origin は受け付けません。画像ファイルはリポジトリに追加しないでください。
 
 ログには VAD、認識、wake-word、Bridge transport、合成、再生の所要時間が含まれます。API エラーと NDJSON の詳細は [`docs/phase-1-apis.md`](docs/phase-1-apis.md) を参照してください。Bridge mode は標準入出力を transport に使い、診断ログを stderr に分けます。
 

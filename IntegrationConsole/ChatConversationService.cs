@@ -85,8 +85,8 @@ public sealed class ChatConversationService(
     {
         var guard = await mouth.GetStatusAsync(cancellationToken);
         var humidity = memory.CurrentHumidityLevel;
-        var expression = KarenaExpressionClassifier.Classify(memory.CurrentHumidityStrength,
-                memory.CurrentSceneStrength)
+        var expression = KarenaExpressionClassifier.Classify(memory.CurrentHumidityIndex,
+                memory.CurrentSceneStrength, memory.CurrentResponseTags)
             .ToString().ToLowerInvariant();
         return new ChatStatus(memory.State.Intimacy, humidity, memory.CurrentSceneStrength,
             expression, guard.IsPlaybackActive, memory.CurrentHumidityIndex);

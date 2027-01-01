@@ -45,7 +45,7 @@ public sealed class ConversationResponseParserTests
     }
 
     [Theory]
-    [InlineData("normal", 0, KarenaExpression.Happy)]
+    [InlineData("normal", 0, KarenaExpression.Normal)]
     [InlineData("shy", 0, KarenaExpression.Blushing)]
     [InlineData("normal", 1, KarenaExpression.Blushing)]
     [InlineData("warm", 0, KarenaExpression.WateryEyes)]
@@ -53,4 +53,27 @@ public sealed class ConversationResponseParserTests
     public void ClassifiesExpressionFromHumidityAndScene(string humidity, int sceneStrength,
         KarenaExpression expected) =>
         Assert.Equal(expected, KarenaExpressionClassifier.Classify(humidity, sceneStrength));
+
+    [Theory]
+    [InlineData("<bright>", KarenaExpression.Happy)]
+    [InlineData("<soft>", KarenaExpression.Happy)]
+    [InlineData("<shy>", KarenaExpression.Blushing)]
+    [InlineData("<sigh>", KarenaExpression.WateryEyes)]
+    public void ClassifiesExpressionFromResponseTags(string tag, KarenaExpression expected) =>
+        Assert.Equal(expected, KarenaExpressionClassifier.Classify(0, 0, [tag]));
+
+    [Fact]
+    public void HumidityExpressionTakesPrecedenceOverGentlerResponseTags() =>
+        Assert.Equal(KarenaExpression.WateryEyes,
+            KarenaExpressionClassifier.Classify(2, 0, ["<soft>", "<shy>"]));
+
+    [Theory]
+    [InlineData(0, 0, KarenaExpression.Normal)]
+    [InlineData(1, 0, KarenaExpression.Blushing)]
+    [InlineData(0, 1, KarenaExpression.Blushing)]
+    [InlineData(2, 0, KarenaExpression.WateryEyes)]
+    [InlineData(0, 2, KarenaExpression.WateryEyes)]
+    public void ClassifiesBaselineAndEffectiveHumidityOrSceneIndex(int humidityIndex, int sceneStrength,
+        KarenaExpression expected) =>
+        Assert.Equal(expected, KarenaExpressionClassifier.Classify(humidityIndex, sceneStrength));
 }

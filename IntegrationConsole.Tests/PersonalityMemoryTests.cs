@@ -153,10 +153,12 @@ public sealed class PersonalityMemoryTests
             Assert.Equal("", filter.Append("<sh"));
             Assert.Equal("<shy>うん", filter.Append("y>うん"));
             Assert.Equal("shy", memory.CurrentHumidityLevel);
+            Assert.Equal(new[] { "<shy>" }, memory.CurrentResponseTags);
             Assert.Equal("<soft>うん", filter.Append("<soft>うん"));
             Assert.Equal("shy", memory.CurrentHumidityLevel);
             memory.BeginHumidityTurn("もっと勉強しよう", "抱きしめて", "<breathy>うん");
             Assert.Equal("normal", memory.CurrentHumidityLevel);
+            Assert.Empty(memory.CurrentResponseTags);
             memory.BeginHumidityTurn("おはよう！");
             Assert.Equal("normal", memory.CurrentHumidityLevel);
             Assert.Equal("うん", memory.FilterResponse("<moan>うん", out _));
