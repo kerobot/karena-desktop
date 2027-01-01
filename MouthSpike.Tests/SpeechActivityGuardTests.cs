@@ -16,12 +16,14 @@ public sealed class SpeechActivityGuardTests
         clock.Advance(TimeSpan.FromSeconds(10));
         var during = guard.Snapshot();
         Assert.True(during.IsSpeaking);
+        Assert.True(during.IsPlaybackActive);
         Assert.True(during.ExpiresAt >= clock.GetUtcNow().AddSeconds(1.5));
 
         clock.Advance(TimeSpan.FromMilliseconds(100));
         guard.EndPlayback();
         var after = guard.Snapshot();
         Assert.True(after.IsSpeaking);
+        Assert.False(after.IsPlaybackActive);
         Assert.True(after.ExpiresAt >= clock.GetUtcNow().AddSeconds(1.5));
         Assert.Equal(start, Assert.Single(after.Intervals).Start);
 

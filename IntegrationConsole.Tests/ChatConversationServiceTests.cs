@@ -84,6 +84,32 @@ public sealed class ChatConversationServiceTests
     }
 
     [Fact]
+    public async Task StatusUsesPlaybackActivityInsteadOfSpeechGuardTail()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "karena-chat-test-" + Guid.NewGuid());
+        var memory = PersonalityMemory.Load(directory);
+        var handler = new FakeMouthHandler();
+        using var mouth = new MouthClient("mouth-test",
+            httpClient: new HttpClient(handler), log: _ => { });
+        var service = new ChatConversationService(new FakeConversationGenerator(), mouth, memory, _ => { });
+        var now = DateTimeOffset.UtcNow;
+        try
+        {
+            handler.Status = new GuardSnapshot(true, now.AddSeconds(1), now, [],
+                IsPlaybackActive: false);
+            Assert.False((await service.GetStatusAsync(CancellationToken.None)).IsSpeaking);
+            Assert.True(handler.Status.IsSpeaking);
+
+            handler.Status = handler.Status with { IsPlaybackActive = true };
+            Assert.True((await service.GetStatusAsync(CancellationToken.None)).IsSpeaking);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task TextTurnPublishesSeparateNarrationAndStreamsOnlyDialogueWithFixedVoice()
     {
         var directory = Path.Combine(Path.GetTempPath(), "karena-chat-test-" + Guid.NewGuid());
@@ -153,6 +179,8 @@ public sealed class ChatConversationServiceTests
     private sealed class FakeMouthHandler : HttpMessageHandler
     {
         public List<SpeakRequest> SpeechRequests { get; } = [];
+        public GuardSnapshot Status { get; set; } =
+            new(false, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, []);
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,
             CancellationToken cancellationToken)
@@ -160,8 +188,7 @@ public sealed class ChatConversationServiceTests
             if (request.RequestUri!.AbsolutePath == "/status")
                 return new HttpResponseMessage(HttpStatusCode.OK)
                 {
-                    Content = JsonContent.Create(new GuardSnapshot(false, DateTimeOffset.UtcNow,
-                        DateTimeOffset.UtcNow, []))
+                    Content = JsonContent.Create(Status)
                 };
 
             var body = await request.Content!.ReadAsStringAsync(cancellationToken);
