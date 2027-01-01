@@ -169,6 +169,8 @@
     try {
       character.src = await getImage("karena.png");
       await character.decode();
+      characterLayerContainer.style.width = `${character.naturalWidth}px`;
+      characterLayerContainer.style.height = `${character.naturalHeight}px`;
       character.hidden = false;
       placeholder.hidden = true;
       baseLoaded = true;
