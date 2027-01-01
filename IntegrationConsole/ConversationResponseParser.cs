@@ -142,6 +142,20 @@ public enum KarenaExpression
 
 public static class KarenaExpressionClassifier
 {
+    private static readonly IReadOnlyDictionary<string, KarenaExpression> TagExpressions =
+        new Dictionary<string, KarenaExpression>(StringComparer.Ordinal)
+        {
+            ["<bright>"] = KarenaExpression.Happy,
+            ["<soft>"] = KarenaExpression.Happy,
+            ["<shy>"] = KarenaExpression.Blushing,
+            ["<flustered>"] = KarenaExpression.Blushing,
+            ["<sigh>"] = KarenaExpression.WateryEyes,
+            ["<whisper>"] = KarenaExpression.WateryEyes,
+            ["</whisper>"] = KarenaExpression.WateryEyes,
+            ["<breathy>"] = KarenaExpression.WateryEyes,
+            ["<trembling>"] = KarenaExpression.WateryEyes
+        };
+
     public static KarenaExpression Classify(string humidityLevel, int sceneStrength)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(humidityLevel);
@@ -156,16 +170,26 @@ public static class KarenaExpressionClassifier
     }
 
     public static KarenaExpression Classify(int humidityStrength, int sceneStrength)
+        => Classify(humidityStrength, sceneStrength, []);
+
+    public static KarenaExpression Classify(int humidityStrength, int sceneStrength,
+        IEnumerable<string> responseTags)
     {
+        ArgumentNullException.ThrowIfNull(responseTags);
         if (humidityStrength is < 0 or > 3)
             throw new ArgumentOutOfRangeException(nameof(humidityStrength));
         if (sceneStrength is < 0 or > 3)
             throw new ArgumentOutOfRangeException(nameof(sceneStrength));
 
-        if (humidityStrength >= 2 || sceneStrength >= 2)
-            return KarenaExpression.WateryEyes;
-        if (humidityStrength > 0 || sceneStrength > 0)
-            return KarenaExpression.Blushing;
-        return KarenaExpression.Happy;
+        var expression = humidityStrength >= 2 || sceneStrength >= 2
+            ? KarenaExpression.WateryEyes
+            : humidityStrength > 0 || sceneStrength > 0
+                ? KarenaExpression.Blushing
+                : KarenaExpression.Happy;
+        foreach (var tag in responseTags)
+            if (TagExpressions.TryGetValue(tag, out var taggedExpression) &&
+                taggedExpression > expression)
+                expression = taggedExpression;
+        return expression;
     }
 }

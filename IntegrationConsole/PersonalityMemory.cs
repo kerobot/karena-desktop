@@ -27,12 +27,14 @@ public sealed class PersonalityMemory
     private int _sceneStrength;
     private int _contextStrength;
     private bool _estimatingScene;
+    private string[] _currentResponseTags = [];
 
     public bool IsEnabled { get; }
     public string CurrentHumidityLevel => CurrentHumidity.Name;
     public int CurrentHumidityIndex => _humidityLevels.IndexOf(CurrentHumidity);
     public int CurrentHumidityStrength => CurrentHumidity.MaximumTagStrength;
     public int CurrentSceneStrength => _sceneStrength;
+    public IReadOnlyCollection<string> CurrentResponseTags => Volatile.Read(ref _currentResponseTags);
     public string? StyleCaption => IsEnabled ? CurrentHumidity.StyleCaption : null;
     public string SystemPrompt => (IsEnabled ? BuildSystemPrompt() : DefaultPersona) +
         "\n" + ConversationOutputInstruction;
@@ -119,6 +121,7 @@ public sealed class PersonalityMemory
 
     public void BeginHumidityTurn(string? utterance, string? recentUser = null, string? recentResponse = null)
     {
+        Volatile.Write(ref _currentResponseTags, []);
         _contextStrength = 0;
         _sceneStrength = 0;
         _estimatingScene = IsEnabled && _sceneEnabled && !string.IsNullOrWhiteSpace(utterance);
@@ -145,14 +148,18 @@ public sealed class PersonalityMemory
         return 0;
     }
 
-    private void ObserveTag(int strength)
+    private void ObserveTag(string tag, int strength)
     {
-        if (!_estimatingScene || strength <= 0 || strength > _contextStrength + 1)
-            return;
-        var previous = _sceneStrength;
-        UpdateScene(Math.Max(_contextStrength, strength));
-        if (_sceneStrength != previous)
-            LogHumidity("scene");
+        if (_estimatingScene && strength > 0 && strength <= _contextStrength + 1)
+        {
+            var previous = _sceneStrength;
+            UpdateScene(Math.Max(_contextStrength, strength));
+            if (_sceneStrength != previous)
+                LogHumidity("scene");
+        }
+        if (strength <= GetMaximumTagStrength())
+            Volatile.Write(ref _currentResponseTags,
+                [.. Volatile.Read(ref _currentResponseTags).Append(tag).Distinct(StringComparer.Ordinal)]);
     }
 
     private void UpdateScene(int strength)
@@ -247,6 +254,7 @@ public sealed class PersonalityMemory
 
         _state = RelationshipState.Default;
         _summaries.Clear();
+        Volatile.Write(ref _currentResponseTags, []);
         _sceneStrength = 0;
         _contextStrength = 0;
         _estimatingScene = false;
@@ -510,14 +518,14 @@ public sealed class ResponseTagFilter
 {
     private readonly IReadOnlyDictionary<string, int> _allowedTags;
     private readonly Func<int> _maximumStrength;
-    private readonly Action<int> _observeTag;
+    private readonly Action<string, int> _observeTag;
     private readonly List<string> _usedTags = [];
     private readonly StringBuilder _candidate = new();
     private char _closing;
     private char _opening;
 
     internal ResponseTagFilter(IReadOnlyDictionary<string, int> allowedTags, Func<int> maximumStrength,
-        Action<int> observeTag)
+        Action<string, int> observeTag)
     {
         _allowedTags = allowedTags;
         _maximumStrength = maximumStrength;
@@ -550,7 +558,7 @@ public sealed class ResponseTagFilter
                     var tag = _candidate.ToString();
                     if (_allowedTags.TryGetValue(tag, out var strength))
                     {
-                        _observeTag(strength);
+                        _observeTag(tag, strength);
                         if (strength <= _maximumStrength())
                         {
                             output.Append(tag);

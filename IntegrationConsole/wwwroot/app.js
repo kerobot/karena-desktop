@@ -7,6 +7,7 @@
   const authError = document.querySelector("#auth-error");
   const room = document.querySelector("#room");
   const character = document.querySelector("#character");
+  const characterNext = document.querySelector("#character-next");
   const placeholder = document.querySelector("#placeholder");
   const messages = document.querySelector("#messages");
   const chatForm = document.querySelector("#chat-form");
@@ -15,9 +16,16 @@
   const audioLabel = document.querySelector("#audio-label");
   const audioDot = document.querySelector("#audio-dot");
   const images = new Map();
+  const characterLayers = [character, characterNext];
   let token = "";
   let authenticated = false;
   let expression = "happy";
+  let displayedExpression = "";
+  let renderingExpression = "";
+  let activeCharacter = character;
+  let transitionTarget = null;
+  let renderVersion = 0;
+  let blinking = false;
   let speaking = false;
   let statusPending = false;
   let blinkTimer;
@@ -45,6 +53,7 @@
       apiTokenDialog.close();
       tokenInput.value = "";
       loadImage("room.png", room);
+      preloadCharacterImages();
       setExpression(expression);
       startBlinking();
       readEvents();
@@ -105,16 +114,7 @@
   async function loadImage(name, target) {
     try {
       target.src = await getImage(name);
-      if (target === character) {
-        character.hidden = false;
-        placeholder.hidden = true;
-      }
     } catch {
-      images.delete(name);
-      if (target === character) {
-        character.hidden = true;
-        placeholder.hidden = false;
-      }
     }
   }
 
@@ -122,22 +122,94 @@
     if (!images.has(name)) {
       const promise = request(`/images/${encodeURIComponent(name)}`)
         .then(response => response.blob())
-        .then(URL.createObjectURL);
+        .then(URL.createObjectURL)
+        .catch(error => {
+          images.delete(name);
+          throw error;
+        });
       images.set(name, promise);
     }
     return images.get(name);
   }
 
+  async function preloadCharacterImages() {
+    await Promise.allSettled(["karena", "happy", "blushing", "wateryeyes", "blink"].map(async name => {
+      try {
+        const image = new Image();
+        image.src = await getImage(`${name}.png`);
+        await image.decode();
+      } catch { }
+    }));
+  }
+
   async function setExpression(nextExpression) {
     const selected = ["happy", "blushing", "wateryeyes"].includes(nextExpression) ? nextExpression : "happy";
-    if (expression === selected && !character.hidden) return;
     expression = selected;
-    try {
-      await loadImage(`${expression}.png`, character);
-      if (character.hidden) await loadImage("karena.png", character);
-    } catch {
-      await loadImage("karena.png", character);
+    if (blinking) return;
+    if (displayedExpression === selected) {
+      if (renderingExpression && renderingExpression !== selected) {
+        ++renderVersion;
+        renderingExpression = "";
+        cancelCharacterTransition();
+      }
+      return;
     }
+    if (renderingExpression === selected) return;
+    cancelCharacterTransition();
+    const version = ++renderVersion;
+    renderingExpression = selected;
+    let source;
+    try {
+      source = await getImage(`${selected}.png`);
+    } catch {
+      try {
+        source = await getImage("karena.png");
+      } catch {
+        if (version === renderVersion) {
+          characterLayers.forEach(layer => { layer.hidden = true; });
+          placeholder.hidden = false;
+          displayedExpression = "";
+          renderingExpression = "";
+        }
+        return;
+      }
+    }
+
+    if (version !== renderVersion || blinking) return;
+    const target = characterLayers.find(layer => layer !== activeCharacter);
+    target.src = source;
+    target.hidden = false;
+    target.classList.remove("visible");
+    try { await target.decode(); } catch { }
+    if (version !== renderVersion || blinking) return;
+
+    placeholder.hidden = true;
+    if (activeCharacter.hidden) {
+      target.classList.add("visible");
+      activeCharacter = target;
+      displayedExpression = selected;
+      renderingExpression = "";
+      return;
+    }
+
+    target.classList.add("visible");
+    transitionTarget = target;
+    activeCharacter.classList.remove("visible");
+    await new Promise(resolve => setTimeout(resolve, 230));
+    if (version !== renderVersion) return;
+    activeCharacter.hidden = true;
+    activeCharacter = target;
+    transitionTarget = null;
+    displayedExpression = selected;
+    renderingExpression = "";
+  }
+
+  function cancelCharacterTransition() {
+    if (!transitionTarget) return;
+    transitionTarget.classList.remove("visible");
+    transitionTarget.hidden = true;
+    activeCharacter.classList.add("visible");
+    transitionTarget = null;
   }
 
   async function refreshStatus() {
@@ -151,13 +223,13 @@
       hearts.textContent = `${"♥".repeat(level)}${"♡".repeat(4 - level)}`;
       hearts.setAttribute("aria-label", `湿度 ${level}/4`);
       speaking = status.isSpeaking;
-      character.classList.toggle("speaking", speaking);
+      characterLayers.forEach(layer => layer.classList.toggle("speaking", speaking));
       setExpression(status.expression);
       audioLabel.textContent = speaking ? "カレナが発話中" : "聞き取り中";
       audioDot.classList.toggle("active", speaking);
     } catch {
       speaking = false;
-      character.classList.remove("speaking");
+      characterLayers.forEach(layer => layer.classList.remove("speaking"));
       audioLabel.textContent = "IntegrationConsole に接続待ち";
       audioDot.classList.remove("active");
     } finally {
@@ -215,19 +287,31 @@
 
   function startBlinking() {
     clearTimeout(blinkTimer);
-    const blink = async () => {
-      const originalSource = character.src;
+    const blinkOnce = async () => {
+      if (activeCharacter.hidden) return;
       try {
         const blinkSource = await getImage("blink.png");
-        character.src = blinkSource;
-        character.classList.add("blink");
-        setTimeout(() => {
-          if (originalSource && character.src === blinkSource) character.src = originalSource;
-          character.classList.remove("blink");
-        }, 140);
+        cancelCharacterTransition();
+        ++renderVersion;
+        renderingExpression = "";
+        displayedExpression = "";
+        blinking = true;
+        activeCharacter.src = blinkSource;
+        await new Promise(resolve => setTimeout(resolve, 120 + Math.random() * 30));
       } catch { }
-      blinkTimer = setTimeout(blink, 3200 + Math.random() * 2400);
+      if (blinking) {
+        blinking = false;
+        setExpression(expression);
+      }
     };
-    blinkTimer = setTimeout(blink, 3500);
+    const blink = async () => {
+      await blinkOnce();
+      if (Math.random() < 0.2) {
+        await new Promise(resolve => setTimeout(resolve, 180 + Math.random() * 100));
+        await blinkOnce();
+      }
+      blinkTimer = setTimeout(blink, 2800 + Math.random() * 2200);
+    };
+    blinkTimer = setTimeout(blink, 2800 + Math.random() * 2200);
   }
 })();

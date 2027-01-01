@@ -53,4 +53,16 @@ public sealed class ConversationResponseParserTests
     public void ClassifiesExpressionFromHumidityAndScene(string humidity, int sceneStrength,
         KarenaExpression expected) =>
         Assert.Equal(expected, KarenaExpressionClassifier.Classify(humidity, sceneStrength));
+
+    [Theory]
+    [InlineData("<soft>", KarenaExpression.Happy)]
+    [InlineData("<shy>", KarenaExpression.Blushing)]
+    [InlineData("<sigh>", KarenaExpression.WateryEyes)]
+    public void ClassifiesExpressionFromResponseTags(string tag, KarenaExpression expected) =>
+        Assert.Equal(expected, KarenaExpressionClassifier.Classify(0, 0, [tag]));
+
+    [Fact]
+    public void HumidityExpressionTakesPrecedenceOverGentlerResponseTags() =>
+        Assert.Equal(KarenaExpression.WateryEyes,
+            KarenaExpressionClassifier.Classify(2, 0, ["<soft>", "<shy>"]));
 }
