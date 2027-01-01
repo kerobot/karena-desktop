@@ -7,7 +7,9 @@
   const authError = document.querySelector("#auth-error");
   const room = document.querySelector("#room");
   const character = document.querySelector("#character");
-  const characterNext = document.querySelector("#character-next");
+  const characterLayerContainer = document.querySelector("#character-layers");
+  const faceLayers = [document.querySelector("#face-current"), document.querySelector("#face-next")];
+  const blinkLayer = document.querySelector("#blink-layer");
   const placeholder = document.querySelector("#placeholder");
   const messages = document.querySelector("#messages");
   const chatForm = document.querySelector("#chat-form");
@@ -16,16 +18,28 @@
   const audioLabel = document.querySelector("#audio-label");
   const audioDot = document.querySelector("#audio-dot");
   const images = new Map();
-  const characterLayers = [character, characterNext];
+  const missingImages = new Set();
+  const faceFiles = {
+    happy: "face-happy.png",
+    blushing: "face-blushing.png",
+    wateryeyes: "face-watery.png"
+  };
+  const blinkFiles = {
+    normal: "blink-normal.png",
+    happy: "blink-happy.png",
+    blushing: "blink-blushing.png",
+    wateryeyes: "blink-watery.png"
+  };
   let token = "";
   let authenticated = false;
-  let expression = "happy";
-  let displayedExpression = "";
-  let renderingExpression = "";
-  let activeCharacter = character;
+  let expression = "normal";
+  let displayedExpression = "normal";
+  let requestedExpression = "normal";
+  let activeFace = null;
   let transitionTarget = null;
   let renderVersion = 0;
   let blinking = false;
+  let baseLoaded = false;
   let speaking = false;
   let statusPending = false;
   let blinkTimer;
@@ -53,7 +67,8 @@
       apiTokenDialog.close();
       tokenInput.value = "";
       loadImage("room.png", room);
-      preloadCharacterImages();
+      loadCharacterImages();
+      loadBaseImage();
       setExpression(expression);
       startBlinking();
       readEvents();
@@ -107,7 +122,11 @@
       headers: { ...options.headers, Authorization: "Bearer " + token },
       cache: "no-store"
     });
-    if (!response.ok) throw new Error(`Request failed (${response.status})`);
+    if (!response.ok) {
+      const error = new Error(`Request failed (${response.status})`);
+      error.status = response.status;
+      throw error;
+    }
     return response;
   }
 
@@ -118,12 +137,14 @@
   }
 
   function getImage(name) {
+    if (missingImages.has(name)) return Promise.reject(new Error("Image is unavailable."));
     if (!images.has(name)) {
       const promise = request(`/images/${encodeURIComponent(name)}`)
         .then(response => response.blob())
         .then(URL.createObjectURL)
         .catch(error => {
           images.delete(name);
+          if (error.status === 404) missingImages.add(name);
           throw error;
         });
       images.set(name, promise);
@@ -131,84 +152,81 @@
     return images.get(name);
   }
 
-  async function preloadCharacterImages() {
-    await Promise.allSettled(["karena", "happy", "blushing", "wateryeyes", "blink"].map(async name => {
+  async function loadCharacterImages() {
+    await Promise.allSettled([
+      "face-happy.png", "face-blushing.png", "face-watery.png",
+      "blink-normal.png", "blink-happy.png", "blink-blushing.png", "blink-watery.png"
+    ].map(async name => {
       try {
         const image = new Image();
-        image.src = await getImage(`${name}.png`);
+        image.src = await getImage(name);
         await image.decode();
       } catch { }
     }));
   }
 
-  async function setExpression(nextExpression) {
-    const selected = ["happy", "blushing", "wateryeyes"].includes(nextExpression) ? nextExpression : "happy";
-    expression = selected;
-    if (blinking) return;
-    if (displayedExpression === selected) {
-      if (renderingExpression && renderingExpression !== selected) {
-        ++renderVersion;
-        renderingExpression = "";
-        cancelCharacterTransition();
-      }
-      return;
-    }
-    if (renderingExpression === selected) return;
-    cancelCharacterTransition();
-    const version = ++renderVersion;
-    renderingExpression = selected;
-    let source;
+  async function loadBaseImage() {
     try {
-      source = await getImage(`${selected}.png`);
+      character.src = await getImage("karena.png");
+      await character.decode();
+      character.hidden = false;
+      placeholder.hidden = true;
+      baseLoaded = true;
+      setExpression(expression);
     } catch {
-      try {
-        source = await getImage("karena.png");
-      } catch {
-        if (version === renderVersion) {
-          characterLayers.forEach(layer => { layer.hidden = true; });
-          placeholder.hidden = false;
-          displayedExpression = "";
-          renderingExpression = "";
-        }
-        return;
-      }
+      character.hidden = true;
+      placeholder.hidden = false;
     }
+  }
 
+  async function setExpression(nextExpression) {
+    const selected = ["normal", "happy", "blushing", "wateryeyes"].includes(nextExpression)
+      ? nextExpression
+      : "normal";
+    expression = selected;
+    if (!baseLoaded || blinking || requestedExpression === selected) return;
+    requestedExpression = selected;
+    const version = ++renderVersion;
+    cancelCharacterTransition();
+    if (displayedExpression === selected) return;
+    const fileName = faceFiles[selected];
+    let source = null;
+    if (fileName) {
+      try { source = await getImage(fileName); }
+      catch { }
+    }
     if (version !== renderVersion || blinking) return;
-    const target = characterLayers.find(layer => layer !== activeCharacter);
-    target.src = source;
-    target.hidden = false;
-    target.classList.remove("visible");
-    try { await target.decode(); } catch { }
-    if (version !== renderVersion || blinking) return;
-
-    placeholder.hidden = true;
-    if (activeCharacter.hidden) {
+    let target = null;
+    if (source) {
+      target = faceLayers.find(layer => layer !== activeFace);
+      target.src = source;
+      target.hidden = false;
+      try { await target.decode(); } catch { }
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      if (version !== renderVersion || blinking) return;
       target.classList.add("visible");
-      activeCharacter = target;
-      displayedExpression = selected;
-      renderingExpression = "";
-      return;
+      transitionTarget = target;
     }
 
-    target.classList.add("visible");
-    transitionTarget = target;
-    activeCharacter.classList.remove("visible");
-    await new Promise(resolve => setTimeout(resolve, 230));
-    if (version !== renderVersion) return;
-    activeCharacter.hidden = true;
-    activeCharacter = target;
+    if (activeFace) {
+      activeFace.classList.remove("visible");
+      await new Promise(resolve => setTimeout(resolve, 230));
+      if (version !== renderVersion) return;
+      activeFace.hidden = true;
+    }
+    activeFace = target;
     transitionTarget = null;
     displayedExpression = selected;
-    renderingExpression = "";
+    if (target) target.hidden = false;
   }
 
   function cancelCharacterTransition() {
-    if (!transitionTarget) return;
-    transitionTarget.classList.remove("visible");
-    transitionTarget.hidden = true;
-    activeCharacter.classList.add("visible");
-    transitionTarget = null;
+    if (transitionTarget) {
+      transitionTarget.classList.remove("visible");
+      transitionTarget.hidden = true;
+      transitionTarget = null;
+    }
+    if (activeFace) activeFace.classList.add("visible");
   }
 
   async function refreshStatus() {
@@ -222,13 +240,13 @@
       hearts.textContent = `${"♥".repeat(level)}${"♡".repeat(4 - level)}`;
       hearts.setAttribute("aria-label", `湿度 ${level}/4`);
       speaking = status.isSpeaking;
-      characterLayers.forEach(layer => layer.classList.toggle("speaking", speaking));
+      characterLayerContainer.classList.toggle("speaking", speaking);
       setExpression(status.expression);
       audioLabel.textContent = speaking ? "カレナが発話中" : "聞き取り中";
       audioDot.classList.toggle("active", speaking);
     } catch {
       speaking = false;
-      characterLayers.forEach(layer => layer.classList.remove("speaking"));
+      characterLayerContainer.classList.remove("speaking");
       audioLabel.textContent = "IntegrationConsole に接続待ち";
       audioDot.classList.remove("active");
     } finally {
@@ -287,32 +305,27 @@
   function startBlinking() {
     clearTimeout(blinkTimer);
     const blinkOnce = async () => {
-      if (activeCharacter.hidden) return;
-      try {
-        const blinkSource = await getImage("blink.png");
-        cancelCharacterTransition();
-        ++renderVersion;
-        renderingExpression = "";
-        displayedExpression = "";
-        const originalSource = activeCharacter.src;
-        blinking = true;
-        activeCharacter.src = blinkSource;
-        await new Promise(resolve => setTimeout(resolve, 120 + Math.random() * 30));
-        let selected;
-        let source;
-        do {
-          selected = expression;
-          try {
-            source = await getImage(`${selected}.png`);
-          } catch {
-            try { source = await getImage("karena.png"); }
-            catch { source = originalSource; }
-          }
-        } while (selected !== expression);
-        activeCharacter.src = source;
-        displayedExpression = selected;
-        blinking = false;
-      } catch { }
+      if (!baseLoaded || blinking) return;
+      let selected;
+      let blinkSource;
+      do {
+        selected = expression;
+        try { blinkSource = await getImage(blinkFiles[selected]); }
+        catch { return; }
+      } while (selected !== expression);
+
+      cancelCharacterTransition();
+      ++renderVersion;
+      blinking = true;
+      blinkLayer.src = blinkSource;
+      blinkLayer.hidden = false;
+      blinkLayer.classList.add("visible");
+      await new Promise(resolve => setTimeout(resolve, 120 + Math.random() * 30));
+      blinkLayer.classList.remove("visible");
+      blinkLayer.hidden = true;
+      blinking = false;
+      requestedExpression = displayedExpression;
+      setExpression(expression);
     };
     const blink = async () => {
       await blinkOnce();

@@ -163,7 +163,7 @@ public sealed class IntegrationTests
         context.Response.Body = new MemoryStream();
 
         await new EarEventApiService(new EarEventHub(), "unit-test-token")
-            .HandleImageAsync(context, "room.png");
+            .HandleImageAsync(context, "face-happy.png");
 
         Assert.Equal(StatusCodes.Status401Unauthorized, context.Response.StatusCode);
     }
@@ -195,6 +195,61 @@ public sealed class IntegrationTests
             await new EarEventApiService(new EarEventHub(), apiToken, imageDirectory: directory)
                 .HandleImageAsync(invalid, "../outside.png");
             Assert.Equal(StatusCodes.Status404NotFound, invalid.Response.StatusCode);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ImageApi_AllowsLayerAssetsAndRejectsLegacyWholeImageNames()
+    {
+        const string apiToken = "unit-test-token";
+        var directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var fileNames = new[]
+            {
+                "face-happy.png", "face-blushing.png", "face-watery.png",
+                "blink-normal.png", "blink-happy.png", "blink-blushing.png", "blink-watery.png"
+            };
+            foreach (var fileName in fileNames)
+                await File.WriteAllBytesAsync(Path.Combine(directory, fileName), [1, 2, 3]);
+
+            var api = new EarEventApiService(new EarEventHub(), apiToken, imageDirectory: directory);
+            foreach (var fileName in fileNames)
+            {
+                var context = new DefaultHttpContext();
+                context.Request.Headers.Authorization = string.Concat("Bearer ", apiToken);
+                context.Response.Body = new MemoryStream();
+
+                await api.HandleImageAsync(context, fileName);
+
+                Assert.Equal(StatusCodes.Status200OK, context.Response.StatusCode);
+            }
+
+            foreach (var fileName in new[] { "happy.png", "blushing.png", "wateryeyes.png", "blink.png" })
+            {
+                var context = new DefaultHttpContext();
+                context.Request.Headers.Authorization = string.Concat("Bearer ", apiToken);
+                context.Response.Body = new MemoryStream();
+
+                await api.HandleImageAsync(context, fileName);
+
+                Assert.Equal(StatusCodes.Status404NotFound, context.Response.StatusCode);
+            }
+
+            foreach (var fileName in new[] { "face-watery.png", "blink-watery.png" })
+            {
+                File.Delete(Path.Combine(directory, fileName));
+                var missingOptionalAsset = new DefaultHttpContext();
+                missingOptionalAsset.Request.Headers.Authorization = string.Concat("Bearer ", apiToken);
+                missingOptionalAsset.Response.Body = new MemoryStream();
+                await api.HandleImageAsync(missingOptionalAsset, fileName);
+                Assert.Equal(StatusCodes.Status404NotFound, missingOptionalAsset.Response.StatusCode);
+            }
         }
         finally
         {
