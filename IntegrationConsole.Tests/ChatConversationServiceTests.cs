@@ -43,6 +43,7 @@ public sealed class ChatConversationServiceTests
             Assert.Equal(0, status.Intimacy);
             Assert.Equal("normal", status.HumidityLevel);
             Assert.Equal(0, status.SceneStrength);
+            Assert.Equal("normal", status.Expression);
             Assert.False(hub.Reader.TryRead(out _));
         }
         finally { Directory.Delete(directory, recursive: true); }
@@ -76,6 +77,34 @@ public sealed class ChatConversationServiceTests
 
             memory.BeginHumidityTurn("おはよう！");
             Assert.Equal(0, (await service.GetStatusAsync(CancellationToken.None)).HumidityIndex);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task StatusClassifiesCustomHumidityByIndexInsteadOfTagStrengthCeiling()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "karena-chat-test-" + Guid.NewGuid());
+        Directory.CreateDirectory(directory);
+        try
+        {
+            File.WriteAllText(Path.Combine(directory, "state.json"),
+                """{"intimacy":5,"experienceStage":"close"}""");
+            File.WriteAllText(Path.Combine(directory, "humidity.json"),
+                """{"levels":[{"name":"base","minimumIntimacy":0,"styleCaption":"自然に","maximumTagStrength":0},{"name":"custom","minimumIntimacy":5,"styleCaption":"柔らかく","maximumTagStrength":2}]}""");
+            var memory = PersonalityMemory.Load(directory);
+            using var mouth = new MouthClient("mouth-test",
+                httpClient: new HttpClient(new FakeMouthHandler()), log: _ => { });
+            var service = new ChatConversationService(new FakeConversationGenerator(), mouth, memory, _ => { });
+
+            var status = await service.GetStatusAsync(CancellationToken.None);
+
+            Assert.Equal(1, status.HumidityIndex);
+            Assert.Equal(0, status.SceneStrength);
+            Assert.Equal("blushing", status.Expression);
         }
         finally
         {

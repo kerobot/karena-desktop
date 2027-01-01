@@ -135,6 +135,7 @@ public sealed class ConversationResponseParser
 
 public enum KarenaExpression
 {
+    Normal,
     Happy,
     Blushing,
     WateryEyes
@@ -169,23 +170,23 @@ public static class KarenaExpressionClassifier
         return Classify(humidityStrength, sceneStrength);
     }
 
-    public static KarenaExpression Classify(int humidityStrength, int sceneStrength)
-        => Classify(humidityStrength, sceneStrength, []);
+    public static KarenaExpression Classify(int humidityIndex, int sceneStrength)
+        => Classify(humidityIndex, sceneStrength, []);
 
-    public static KarenaExpression Classify(int humidityStrength, int sceneStrength,
+    public static KarenaExpression Classify(int humidityIndex, int sceneStrength,
         IEnumerable<string> responseTags)
     {
         ArgumentNullException.ThrowIfNull(responseTags);
-        if (humidityStrength is < 0 or > 3)
-            throw new ArgumentOutOfRangeException(nameof(humidityStrength));
+        if (humidityIndex < 0)
+            throw new ArgumentOutOfRangeException(nameof(humidityIndex));
         if (sceneStrength is < 0 or > 3)
             throw new ArgumentOutOfRangeException(nameof(sceneStrength));
 
-        var expression = humidityStrength >= 2 || sceneStrength >= 2
+        var expression = humidityIndex >= 2 || sceneStrength >= 2
             ? KarenaExpression.WateryEyes
-            : humidityStrength > 0 || sceneStrength > 0
+            : humidityIndex > 0 || sceneStrength > 0
                 ? KarenaExpression.Blushing
-                : KarenaExpression.Happy;
+                : KarenaExpression.Normal;
         foreach (var tag in responseTags)
             if (TagExpressions.TryGetValue(tag, out var taggedExpression) &&
                 taggedExpression > expression)
