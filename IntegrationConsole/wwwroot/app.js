@@ -19,6 +19,7 @@
   let authenticated = false;
   let expression = "happy";
   let speaking = false;
+  let statusPending = false;
   let blinkTimer;
 
   apiTokenDialog.showModal();
@@ -48,7 +49,7 @@
       startBlinking();
       readEvents();
       refreshStatus();
-      setInterval(refreshStatus, 2000);
+      setInterval(refreshStatus, 200);
     } catch {
       token = "";
       authenticated = false;
@@ -140,8 +141,10 @@
   }
 
   async function refreshStatus() {
+    if (statusPending) return;
+    statusPending = true;
     try {
-      const status = await (await request("/status")).json();
+      const status = await (await request("/status", { signal: AbortSignal.timeout(1000) })).json();
       document.querySelector("#intimacy").textContent = status.intimacy;
       const level = { normal: 1, shy: 2, warm: 3, maximum: 4 }[status.humidityLevel] ?? Math.max(1, Math.min(4, status.sceneStrength + 1));
       const hearts = document.querySelector("#hearts");
@@ -153,8 +156,12 @@
       audioLabel.textContent = speaking ? "カレナが発話中" : "聞き取り中";
       audioDot.classList.toggle("active", speaking);
     } catch {
+      speaking = false;
+      character.classList.remove("speaking");
       audioLabel.textContent = "IntegrationConsole に接続待ち";
       audioDot.classList.remove("active");
+    } finally {
+      statusPending = false;
     }
   }
 
