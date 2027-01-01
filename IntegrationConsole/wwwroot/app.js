@@ -114,8 +114,7 @@
   async function loadImage(name, target) {
     try {
       target.src = await getImage(name);
-    } catch {
-    }
+    } catch { }
   }
 
   function getImage(name) {
@@ -295,14 +294,25 @@
         ++renderVersion;
         renderingExpression = "";
         displayedExpression = "";
+        const originalSource = activeCharacter.src;
         blinking = true;
         activeCharacter.src = blinkSource;
         await new Promise(resolve => setTimeout(resolve, 120 + Math.random() * 30));
-      } catch { }
-      if (blinking) {
+        let selected;
+        let source;
+        do {
+          selected = expression;
+          try {
+            source = await getImage(`${selected}.png`);
+          } catch {
+            try { source = await getImage("karena.png"); }
+            catch { source = originalSource; }
+          }
+        } while (selected !== expression);
+        activeCharacter.src = source;
+        displayedExpression = selected;
         blinking = false;
-        setExpression(expression);
-      }
+      } catch { }
     };
     const blink = async () => {
       await blinkOnce();
